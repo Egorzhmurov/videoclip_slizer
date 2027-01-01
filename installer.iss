@@ -2,7 +2,7 @@
 ; Builds dist\YouTubeShorts-Setup.exe (Next -> Next -> Install -> Desktop Shortcut)
 
 #define MyAppName "YouTube Shorts"
-#define MyAppVersion "1.0.6"
+#define MyAppVersion "1.0.7"
 #define MyAppPublisher "videoclip_slizer"
 #define MyAppExeName "YouTubeShorts.exe"
 

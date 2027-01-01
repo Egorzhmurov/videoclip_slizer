@@ -48,6 +48,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "err_url_required": "Поле 'url' є обов'язковим і має бути рядком.",
         "err_index_missing": "Файл index.html не знайдено.",
         "err_clip_not_found": "Кліп не знайдено.",
+        "err_forbidden_origin": "Заборонено: недозволений крос-доменний запит або недійсний токен сесії.",
     },
     "en": {
         "status_idle": "Paste a YouTube link and click «Slice».",
@@ -91,6 +92,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "err_url_required": "Field 'url' is required and must be a string.",
         "err_index_missing": "index.html file not found.",
         "err_clip_not_found": "Clip not found.",
+        "err_forbidden_origin": "Forbidden: cross-origin request or invalid session token.",
     },
 }
 
