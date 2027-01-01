@@ -2,7 +2,7 @@
 
 from services.cutter import ClipSegment, HardwareProfile, ShortsCutter, VideoInfo
 from services.downloader import DownloadedVideo, VideoDownloader
-from services.face_tracker import CropKeyframe, FaceTracker
+from services.face_tracker import CropKeyframe, CropPlan, FaceTracker
 from services.processor import ClipItem, JobStatus, ShortsProcessor
 from services.subtitles import SubtitleCue, SubtitleGenerator
 

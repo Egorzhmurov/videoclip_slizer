@@ -22,7 +22,7 @@ from i18n import (
 )
 from services.cutter import ClipSegment, ShortsCutter
 from services.downloader import VideoDownloader
-from services.face_tracker import FaceTracker
+from services.face_tracker import CropPlan, FaceTracker
 from services.subtitles import SubtitleCue, SubtitleGenerator
 
 _INVALID_FOLDER_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
@@ -431,9 +431,9 @@ class ShortsProcessor:
                         output_ass_path=temp_job_dir / f"short_{segment.index:02d}.ass",
                     )
 
-                crop_x_expr: str | None = None
+                crop_plan: CropPlan | None = None
                 if face_tracking_active:
-                    crop_x_expr = self._face_tracker.compute_crop_x_expression(
+                    crop_plan = self._face_tracker.compute_crop_plan(
                         source_path=downloaded.file_path,
                         start_sec=segment.start_sec,
                         duration_sec=segment.duration_sec,
@@ -456,7 +456,7 @@ class ShortsProcessor:
                     prefer_gpu=prefer_gpu,
                     subtitle_path=clip_ass_path,
                     bgm_volume=effective_bgm_vol,
-                    crop_x_expr=crop_x_expr,
+                    crop_plan=crop_plan,
                 )
 
                 # Автоматически сохраняем готовый клип в Downloads/Video/<папка_ролика>/

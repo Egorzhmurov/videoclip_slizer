@@ -56,7 +56,7 @@ SUBTITLE_MAX_WORDS_PER_CUE: int = 4
 WHISPER_MODEL_SIZE: str = os.environ.get("SHORTS_WHISPER_MODEL", "base")
 
 ENABLE_FACE_TRACKING: bool = os.environ.get("SHORTS_FACE_TRACKING", "1").lower() not in {"0", "false", "no"}
-FACE_TRACKING_SAMPLE_FPS: float = 2.0
+FACE_TRACKING_SAMPLE_FPS: float = 4.0
 AUTO_EXPORT_TO_DOWNLOADS: bool = os.environ.get("SHORTS_AUTO_EXPORT", "1").lower() not in {"0", "false", "no"}
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from config import AppConfig
 from i18n import DEFAULT_LANGUAGE, LocalizedRuntimeError
+from services.face_tracker import CropPlan
 
 _CUVID_DECODERS: dict[str, str] = {
     "h264": "h264_cuvid",
@@ -290,7 +291,7 @@ class ShortsCutter:
         prefer_gpu: bool = True,
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
-        crop_x_expr: str | None = None,
+        crop_plan: CropPlan | None = None,
     ) -> Path:
         """Нарезает один вертикальный клип (9:16), используя GPU при наличии с безопасным фолбэком на CPU."""
         self.ensure_tools_available(lang=lang)
@@ -315,7 +316,7 @@ class ShortsCutter:
                 video_info=video_info,
                 subtitle_path=effective_sub,
                 bgm_volume=effective_bgm_vol,
-                crop_x_expr=crop_x_expr,
+                crop_plan=crop_plan,
             )
             with self._gpu_semaphore:
                 gpu_result = subprocess.run(
@@ -340,7 +341,7 @@ class ShortsCutter:
             bgm_path=effective_bgm,
             subtitle_path=effective_sub,
             bgm_volume=effective_bgm_vol,
-            crop_x_expr=crop_x_expr,
+            crop_plan=crop_plan,
         )
         result = subprocess.run(
             cpu_cmd,
@@ -402,15 +403,14 @@ class ShortsCutter:
     def _build_software_video_filter(
         self,
         subtitle_path: Path | None,
-        crop_x_expr: str | None = None,
+        crop_plan: CropPlan | None = None,
     ) -> str:
         width = self._config.output_width
         height = self._config.output_height
-        if crop_x_expr:
+        if crop_plan is not None:
             crop_filter = (
-                "crop=w='min(iw,trunc(ih*9/16/2)*2)':"
-                "h='min(ih,trunc(iw*16/9/2)*2)':"
-                f"x='{crop_x_expr}':y=0"
+                f"crop=w={crop_plan.crop_w}:h={crop_plan.crop_h}:"
+                f"x='{crop_plan.x_expr}':y='{crop_plan.y_expr}'"
             )
         else:
             crop_filter = "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)'"
@@ -437,7 +437,7 @@ class ShortsCutter:
         video_info: VideoInfo | None,
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
-        crop_x_expr: str | None = None,
+        crop_plan: CropPlan | None = None,
     ) -> list[str]:
         assert self._ffmpeg is not None
         width = self._config.output_width
@@ -448,7 +448,7 @@ class ShortsCutter:
         cuvid_crop: str | None = None
         if (
             subtitle_path is None
-            and crop_x_expr is None
+            and crop_plan is None
             and hw.gpu_backend == "nvenc"
             and hw.cuda_available
             and video_info is not None
@@ -494,7 +494,7 @@ class ShortsCutter:
         if cuvid_decoder and cuvid_crop:
             self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path, bgm_volume)
         else:
-            video_filter = self._build_software_video_filter(subtitle_path, crop_x_expr=crop_x_expr)
+            video_filter = self._build_software_video_filter(subtitle_path, crop_plan=crop_plan)
             self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume)
 
         if hw.gpu_backend == "nvenc":
@@ -554,10 +554,10 @@ class ShortsCutter:
         bgm_path: Path | None,
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
-        crop_x_expr: str | None = None,
+        crop_plan: CropPlan | None = None,
     ) -> list[str]:
         assert self._ffmpeg is not None
-        video_filter = self._build_software_video_filter(subtitle_path, crop_x_expr=crop_x_expr)
+        video_filter = self._build_software_video_filter(subtitle_path, crop_plan=crop_plan)
 
         cmd: list[str] = [
             self._ffmpeg,
