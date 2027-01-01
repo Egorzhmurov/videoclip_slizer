@@ -97,5 +97,5 @@ All defaults live in `config.py` and can be overridden via environment variables
 ├── output/                  # Auto-created: generated vertical MP4 clips
 ├── temp_download/           # Auto-created: temporary source downloads & ASS files
 ├── uploads/                 # Auto-created: custom background tracks uploaded via UI
-└── zemlya.mp3               # Optional default background track (project root)
+└── .mp3               # Optional default background track (project root)
 ```
