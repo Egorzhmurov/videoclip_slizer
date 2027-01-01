@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import os
+import re
 import shutil
 import threading
 import uuid
@@ -21,7 +22,10 @@ from i18n import (
 )
 from services.cutter import ClipSegment, ShortsCutter
 from services.downloader import VideoDownloader
+from services.face_tracker import FaceTracker
 from services.subtitles import SubtitleCue, SubtitleGenerator
+
+_INVALID_FOLDER_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
 
 @dataclass
@@ -53,6 +57,8 @@ class JobStatus:
     bgm_volume_percent: int = 12
     subtitles_enabled: bool = True
     subtitles_source: str = "none"  # none | youtube | whisper
+    face_tracking_enabled: bool = False
+    export_dir: str | None = None
     download_progress: float = 0.0
     total_clips: int = 0
     completed_clips: int = 0
@@ -87,6 +93,8 @@ class JobStatus:
             "bgm_volume_percent": self.bgm_volume_percent,
             "subtitles_enabled": self.subtitles_enabled,
             "subtitles_source": self.subtitles_source,
+            "face_tracking_enabled": self.face_tracking_enabled,
+            "export_dir": self.export_dir,
             "download_progress": self.download_progress,
             "total_clips": self.total_clips,
             "completed_clips": self.completed_clips,
@@ -114,11 +122,13 @@ class ShortsProcessor:
         downloader: VideoDownloader,
         cutter: ShortsCutter,
         subtitle_generator: SubtitleGenerator | None = None,
+        face_tracker: FaceTracker | None = None,
     ) -> None:
         self._config = config
         self._downloader = downloader
         self._cutter = cutter
         self._subtitles = subtitle_generator or SubtitleGenerator(config=config)
+        self._face_tracker = face_tracker or FaceTracker(config=config)
         self._lock = threading.Lock()
         self._worker_thread: threading.Thread | None = None
         self._custom_bgm_path: Path | None = None
@@ -129,6 +139,7 @@ class ShortsProcessor:
             bgm_is_custom=False,
             bgm_volume_percent=round(self._config.bgm_volume * 100),
             subtitles_enabled=self._config.enable_subtitles_default,
+            face_tracking_enabled=self._face_tracker.is_available(),
         )
 
     def _active_bgm(self) -> tuple[Path | None, str | None, bool]:
@@ -250,6 +261,19 @@ class ShortsProcessor:
         worker.start()
         return snapshot
 
+    def _prepare_export_dir(self, video_title: str, job_id: str) -> Path | None:
+        """Создаёт папку Downloads/Video/<название_ролика> для автоэкспорта готовых клипов."""
+        if not self._config.auto_export_to_downloads:
+            return None
+        safe_title = _INVALID_FOLDER_CHARS_RE.sub(" ", video_title or "").strip(" .")
+        safe_title = re.sub(r"\s+", " ", safe_title)[:60].strip(" .")
+        folder_name = f"{safe_title}_{job_id[:4]}" if safe_title else f"shorts_{job_id}"
+        target_dir = self._config.export_downloads_dir / folder_name
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            return target_dir
+        except OSError:
+            return None
     def _validate_bgm_volume(self, vol_percent: int | None, lang: str = DEFAULT_LANGUAGE) -> int:
         if vol_percent is None:
             return round(self._config.bgm_volume * 100)
@@ -359,6 +383,8 @@ class ShortsProcessor:
 
             bgm_path = selected_bgm_path if (selected_bgm_path is not None and selected_bgm_path.is_file()) else None
             effective_bgm_vol = self._config.bgm_volume if bgm_volume is None else bgm_volume
+            export_job_dir = self._prepare_export_dir(downloaded.title, job_id)
+            face_tracking_active = self._config.enable_face_tracking and self._face_tracker.is_available()
 
             with self._lock:
                 self._status.state = "cutting"
@@ -367,6 +393,8 @@ class ShortsProcessor:
                 self._status.total_clips = len(segments)
                 self._status.bgm_enabled = bgm_path is not None and effective_bgm_vol > 0.0
                 self._status.subtitles_source = subtitles_source
+                self._status.face_tracking_enabled = face_tracking_active
+                self._status.export_dir = str(export_job_dir) if export_job_dir is not None else None
                 self._status.message_key = "status_cutting_init"
                 self._status.message_params = {"total": len(segments)}
 
@@ -402,6 +430,17 @@ class ShortsProcessor:
                         segment_duration=segment.duration_sec,
                         output_ass_path=temp_job_dir / f"short_{segment.index:02d}.ass",
                     )
+
+                crop_x_expr: str | None = None
+                if face_tracking_active:
+                    crop_x_expr = self._face_tracker.compute_crop_x_expression(
+                        source_path=downloaded.file_path,
+                        start_sec=segment.start_sec,
+                        duration_sec=segment.duration_sec,
+                        src_width=video_info.width,
+                        src_height=video_info.height,
+                    )
+
                 # В гибридном режиме равномерно распределяем клипы между GPU и CPU
                 prefer_gpu = hw.gpu_backend is not None and (
                     not use_hybrid or (segment.index % 2 == 1)
@@ -417,7 +456,15 @@ class ShortsProcessor:
                     prefer_gpu=prefer_gpu,
                     subtitle_path=clip_ass_path,
                     bgm_volume=effective_bgm_vol,
+                    crop_x_expr=crop_x_expr,
                 )
+
+                # Автоматически сохраняем готовый клип в Downloads/Video/<папка_ролика>/
+                if export_job_dir is not None:
+                    try:
+                        shutil.copy2(clip_path, export_job_dir / filename)
+                    except OSError:
+                        pass
                 return ClipItem(
                     index=segment.index,
                     filename=filename,

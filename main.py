@@ -5,6 +5,7 @@ from __future__ import annotations
 from config import AppConfig
 from services.cutter import ShortsCutter
 from services.downloader import VideoDownloader
+from services.face_tracker import FaceTracker
 from services.processor import ShortsProcessor
 from services.subtitles import SubtitleGenerator
 from web.server import ShortsHTTPServer
@@ -23,11 +24,13 @@ def create_server(config: AppConfig | None = None) -> ShortsHTTPServer:
     )
     cutter = ShortsCutter(config=app_config)
     subtitles = SubtitleGenerator(config=app_config)
+    face_tracker = FaceTracker(config=app_config)
     processor = ShortsProcessor(
         config=app_config,
         downloader=downloader,
         cutter=cutter,
         subtitle_generator=subtitles,
+        face_tracker=face_tracker,
     )
     return ShortsHTTPServer(config=app_config, processor=processor)
 

@@ -10,6 +10,8 @@ BASE_DIR: Path = Path(__file__).resolve().parent
 OUTPUT_DIR: Path = BASE_DIR / "output"
 TEMP_DOWNLOAD_DIR: Path = BASE_DIR / "temp_download"
 BGM_UPLOAD_DIR: Path = BASE_DIR / "uploads"
+EXPORT_DOWNLOADS_DIR: Path = Path.home() / "Downloads" / "Video"
+YUNET_MODEL_PATH: Path = BASE_DIR / "models" / "face_detection_yunet_2023mar.onnx"
 WEB_STATIC_DIR: Path = BASE_DIR / "web" / "static"
 BGM_PATH: Path = BASE_DIR / "zemlya.mp3"
 MAX_BGM_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB
@@ -49,9 +51,13 @@ ORIGINAL_AUDIO_VOLUME: float = 1.0
 
 ENABLE_SUBTITLES_DEFAULT: bool = True
 SUBTITLE_FONT: str = "Arial"
-SUBTITLE_MAX_CHARS_PER_CUE: int = 34
-SUBTITLE_MAX_WORDS_PER_CUE: int = 5
+SUBTITLE_MAX_CHARS_PER_CUE: int = 26
+SUBTITLE_MAX_WORDS_PER_CUE: int = 4
 WHISPER_MODEL_SIZE: str = os.environ.get("SHORTS_WHISPER_MODEL", "base")
+
+ENABLE_FACE_TRACKING: bool = os.environ.get("SHORTS_FACE_TRACKING", "1").lower() not in {"0", "false", "no"}
+FACE_TRACKING_SAMPLE_FPS: float = 2.0
+AUTO_EXPORT_TO_DOWNLOADS: bool = os.environ.get("SHORTS_AUTO_EXPORT", "1").lower() not in {"0", "false", "no"}
 
 
 @dataclass(frozen=True)
@@ -62,6 +68,8 @@ class AppConfig:
     output_dir: Path = OUTPUT_DIR
     temp_download_dir: Path = TEMP_DOWNLOAD_DIR
     bgm_upload_dir: Path = BGM_UPLOAD_DIR
+    export_downloads_dir: Path = EXPORT_DOWNLOADS_DIR
+    yunet_model_path: Path = YUNET_MODEL_PATH
     web_static_dir: Path = WEB_STATIC_DIR
     bgm_path: Path = BGM_PATH
     max_bgm_upload_bytes: int = MAX_BGM_UPLOAD_BYTES
@@ -101,6 +109,10 @@ class AppConfig:
     subtitle_max_chars_per_cue: int = SUBTITLE_MAX_CHARS_PER_CUE
     subtitle_max_words_per_cue: int = SUBTITLE_MAX_WORDS_PER_CUE
     whisper_model_size: str = WHISPER_MODEL_SIZE
+
+    enable_face_tracking: bool = ENABLE_FACE_TRACKING
+    face_tracking_sample_fps: float = FACE_TRACKING_SAMPLE_FPS
+    auto_export_to_downloads: bool = AUTO_EXPORT_TO_DOWNLOADS
 
     def ensure_directories(self) -> None:
         """Создаёт рабочие директории output, temp_download и uploads, если их нет."""

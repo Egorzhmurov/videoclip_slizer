@@ -225,9 +225,46 @@ class SubtitleGenerator:
                 continue
 
             last_line_text = cleaned_lines[-1]
-            raw_cues.append(SubtitleCue(start_sec=start_sec, end_sec=end_sec, text=joined))
+            # Разбиваем длинные предложения YouTube на короткие 3-4-словные Shorts-фразы,
+            # чтобы текст никогда не выходил за края экрана 9:16
+            raw_cues.extend(self._split_text_cue(start_sec, end_sec, joined))
 
         return self._normalize_cues(raw_cues)
+
+    def _split_text_cue(self, start_sec: float, end_sec: float, text: str) -> list[SubtitleCue]:
+        max_chars = self._config.subtitle_max_chars_per_cue
+        max_words = self._config.subtitle_max_words_per_cue
+        words = text.split()
+        if not words:
+            return []
+        if len(words) <= max_words and len(text) <= max_chars:
+            return [SubtitleCue(start_sec=start_sec, end_sec=end_sec, text=text)]
+
+        chunks: list[str] = []
+        buf: list[str] = []
+        for word in words:
+            candidate = " ".join(buf + [word])
+            if buf and (len(buf) >= max_words or len(candidate) > max_chars):
+                chunks.append(" ".join(buf))
+                buf = [word]
+            else:
+                buf.append(word)
+        if buf:
+            chunks.append(" ".join(buf))
+
+        total_chars = max(1, sum(len(c) for c in chunks))
+        total_dur = max(0.2, end_sec - start_sec)
+        result: list[SubtitleCue] = []
+        cursor = start_sec
+        for idx, chunk in enumerate(chunks):
+            if idx == len(chunks) - 1:
+                chunk_end = end_sec
+            else:
+                share = total_dur * (len(chunk) / total_chars)
+                chunk_end = min(end_sec, cursor + max(0.18, share))
+            result.append(SubtitleCue(start_sec=cursor, end_sec=max(cursor + 0.15, chunk_end), text=chunk))
+            cursor = chunk_end
+        return result
 
     def _chunk_words(self, words: list[tuple[str, float, float]]) -> list[SubtitleCue]:
         """Группирует слова в короткие динамичные фразы для вертикальных шортсов (3–5 слов)."""
@@ -298,23 +335,24 @@ class SubtitleGenerator:
     def _render_ass(self, cues: list[SubtitleCue]) -> str:
         width = self._config.output_width
         height = self._config.output_height
-        font_size = max(36, round(height * 0.036))  # ~69px для 1080x1920
-        margin_v = round(height * 0.145)  # Безопасная нижняя зона над кнопками Shorts/Reels
-        margin_h = round(width * 0.065)
+        # Размер шрифта и отступы подобраны так, чтобы текст на 100% помещался в кадре 9:16
+        font_size = max(32, round(height * 0.029))  # ~56px для 1080x1920
+        margin_v = round(height * 0.155)  # Безопасная нижняя зона над кнопками Shorts/Reels
+        margin_h = round(width * 0.085)   # По 92px безопасных полей слева и справа
 
         header = (
             "[Script Info]\n"
             "ScriptType: v4.00+\n"
             f"PlayResX: {width}\n"
             f"PlayResY: {height}\n"
-            "WrapStyle: 2\n"
+            "WrapStyle: 0\n"
             "ScaledBorderAndShadow: yes\n\n"
             "[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
             "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
             "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Shorts,{self._config.subtitle_font},{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,"
-            f"-1,0,0,0,100,100,0,0,1,5,2,2,{margin_h},{margin_h},{margin_v},1\n\n"
+            f"Style: Shorts,{self._config.subtitle_font},{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H96000000,"
+            f"-1,0,0,0,100,100,0,0,1,4.5,2,2,{margin_h},{margin_h},{margin_v},1\n\n"
             "[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         )
@@ -323,7 +361,7 @@ class SubtitleGenerator:
         for cue in cues:
             start_str = self._format_ass_time(cue.start_sec)
             end_str = self._format_ass_time(cue.end_sec)
-            wrapped = self._wrap_lines(cue.text, max_line_len=24)
+            wrapped = self._wrap_lines(cue.text, max_line_len=18)
             escaped = self._escape_ass_text(wrapped)
             lines.append(f"Dialogue: 0,{start_str},{end_str},Shorts,,0,0,0,,{escaped}\n")
         return "".join(lines)

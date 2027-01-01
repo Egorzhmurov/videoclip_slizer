@@ -657,6 +657,7 @@
         <div id="statusCounter" class="status-counter"></div>
       </div>
       <div id="videoTitle" class="video-title hidden"></div>
+      <div id="exportInfo" class="video-title hidden"></div>
       <div class="progress-track">
         <div id="progressBar" class="progress-bar"></div>
       </div>
@@ -694,6 +695,7 @@
         idleStatus: "Вставте посилання на YouTube і натисніть «Нарізати».",
         emptyHint: "Готові вертикальні кліпи (9:16) з'являться тут автоматично в міру нарізки.",
         videoPrefix: (t) => `Відео: ${t}`,
+        exportPrefix: (p) => `Автозбереження у: ${p}`,
         clipTitle: (n) => `Шортс #${n}`,
         download: "Завантажити",
         downloadWithSize: (s) => `Завантажити (${s})`,
@@ -726,6 +728,7 @@
         idleStatus: "Paste a YouTube link and click «Slice».",
         emptyHint: "Ready vertical clips (9:16) will appear here automatically as they are sliced.",
         videoPrefix: (t) => `Video: ${t}`,
+        exportPrefix: (p) => `Auto-saved to: ${p}`,
         clipTitle: (n) => `Short #${n}`,
         download: "Download",
         downloadWithSize: (s) => `Download (${s})`,
@@ -764,6 +767,7 @@
     const statusMessage = document.getElementById("statusMessage");
     const statusCounter = document.getElementById("statusCounter");
     const videoTitle = document.getElementById("videoTitle");
+    const exportInfo = document.getElementById("exportInfo");
     const progressBar = document.getElementById("progressBar");
     const bgmBadge = document.getElementById("bgmBadge");
     const bgmText = document.getElementById("bgmText");
@@ -877,6 +881,9 @@
         sliceBtnText.textContent = lastStatus.is_running ? dict.btnProcessing : dict.btnSlice;
         if (lastStatus.video_title) {
           videoTitle.textContent = dict.videoPrefix(lastStatus.video_title);
+        }
+        if (lastStatus.export_dir) {
+          exportInfo.textContent = dict.exportPrefix(lastStatus.export_dir);
         }
       } else {
         bgmText.textContent = dict.bgmChecking;
@@ -998,6 +1005,7 @@
       if (!showJobResults) {
         statusMessage.textContent = dict.idleStatus;
         videoTitle.classList.add("hidden");
+        exportInfo.classList.add("hidden");
         statusCounter.textContent = "";
         progressBar.style.width = "0%";
         if (currentJobId !== null || clipsGrid.children.length > 0) {
@@ -1023,6 +1031,13 @@
         videoTitle.classList.remove("hidden");
       } else {
         videoTitle.classList.add("hidden");
+      }
+
+      if (status.export_dir) {
+        exportInfo.textContent = dict.exportPrefix(status.export_dir);
+        exportInfo.classList.remove("hidden");
+      } else {
+        exportInfo.classList.add("hidden");
       }
 
       if (status.state === "cutting" || status.state === "completed") {

@@ -290,6 +290,7 @@ class ShortsCutter:
         prefer_gpu: bool = True,
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
+        crop_x_expr: str | None = None,
     ) -> Path:
         """Нарезает один вертикальный клип (9:16), используя GPU при наличии с безопасным фолбэком на CPU."""
         self.ensure_tools_available(lang=lang)
@@ -314,6 +315,7 @@ class ShortsCutter:
                 video_info=video_info,
                 subtitle_path=effective_sub,
                 bgm_volume=effective_bgm_vol,
+                crop_x_expr=crop_x_expr,
             )
             with self._gpu_semaphore:
                 gpu_result = subprocess.run(
@@ -338,6 +340,7 @@ class ShortsCutter:
             bgm_path=effective_bgm,
             subtitle_path=effective_sub,
             bgm_volume=effective_bgm_vol,
+            crop_x_expr=crop_x_expr,
         )
         result = subprocess.run(
             cpu_cmd,
@@ -396,11 +399,24 @@ class ShortsCutter:
             .replace(";", r"\;")
         )
 
-    def _build_software_video_filter(self, subtitle_path: Path | None) -> str:
+    def _build_software_video_filter(
+        self,
+        subtitle_path: Path | None,
+        crop_x_expr: str | None = None,
+    ) -> str:
         width = self._config.output_width
         height = self._config.output_height
+        if crop_x_expr:
+            crop_filter = (
+                "crop=w='min(iw,trunc(ih*9/16/2)*2)':"
+                "h='min(ih,trunc(iw*16/9/2)*2)':"
+                f"x='{crop_x_expr}':y=0"
+            )
+        else:
+            crop_filter = "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)'"
+
         parts = [
-            "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)'",
+            crop_filter,
             f"scale={width}:{height}:flags=fast_bilinear",
             "setsar=1",
         ]
@@ -421,16 +437,18 @@ class ShortsCutter:
         video_info: VideoInfo | None,
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
+        crop_x_expr: str | None = None,
     ) -> list[str]:
         assert self._ffmpeg is not None
         width = self._config.output_width
         height = self._config.output_height
 
-        # Полный zero-copy CUDA/CUVID используем, когда не нужно вжигать ASS-субтитры через libass
+        # Полный zero-copy CUDA/CUVID используем, когда не нужны динамический face-crop и ASS-субтитры
         cuvid_decoder: str | None = None
         cuvid_crop: str | None = None
         if (
             subtitle_path is None
+            and crop_x_expr is None
             and hw.gpu_backend == "nvenc"
             and hw.cuda_available
             and video_info is not None
@@ -476,7 +494,7 @@ class ShortsCutter:
         if cuvid_decoder and cuvid_crop:
             self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path, bgm_volume)
         else:
-            video_filter = self._build_software_video_filter(subtitle_path)
+            video_filter = self._build_software_video_filter(subtitle_path, crop_x_expr=crop_x_expr)
             self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume)
 
         if hw.gpu_backend == "nvenc":
@@ -536,9 +554,10 @@ class ShortsCutter:
         bgm_path: Path | None,
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
+        crop_x_expr: str | None = None,
     ) -> list[str]:
         assert self._ffmpeg is not None
-        video_filter = self._build_software_video_filter(subtitle_path)
+        video_filter = self._build_software_video_filter(subtitle_path, crop_x_expr=crop_x_expr)
 
         cmd: list[str] = [
             self._ffmpeg,
