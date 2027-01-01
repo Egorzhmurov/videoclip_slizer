@@ -1,8 +1,14 @@
-"""Точка входа локального веб-сервиса YouTube → 15 шортсов."""
+"""Точка входа локального веб-сервиса YouTube → Шортсы (поддержка исходников и .exe/.app)."""
 
 from __future__ import annotations
 
-from config import AppConfig
+import os
+import sys
+import threading
+import webbrowser
+from dataclasses import replace
+
+from config import IS_FROZEN, AppConfig
 from services.cutter import ShortsCutter
 from services.downloader import VideoDownloader
 from services.face_tracker import FaceTracker
@@ -35,15 +41,39 @@ def create_server(config: AppConfig | None = None) -> ShortsHTTPServer:
     return ShortsHTTPServer(config=app_config, processor=processor)
 
 
-def main() -> None:
-    """Запускает локальный веб-сервер."""
-    config = AppConfig()
-    server = create_server(config)
+def _bind_with_fallback_port(config: AppConfig) -> tuple[ShortsHTTPServer, AppConfig]:
+    """Привязывается к config.port или автоматически выбирает ближайший свободный порт."""
+    last_err: OSError | None = None
+    for port_offset in range(20):
+        candidate_cfg = replace(config, port=config.port + port_offset)
+        try:
+            server = create_server(candidate_cfg)
+            return server, candidate_cfg
+        except OSError as exc:
+            last_err = exc
+    assert last_err is not None
+    raise last_err
 
+
+def main() -> None:
+    """Запускает локальный веб-сервер и при запуске из .exe/.app автоматически открывает браузер."""
+    base_config = AppConfig()
+    try:
+        server, config = _bind_with_fallback_port(base_config)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Failed to start server: {exc}")
+        if IS_FROZEN:
+            try:
+                input("Press Enter to close...")
+            except EOFError:
+                pass
+        sys.exit(1)
+
+    url = f"http://{config.host}:{config.port}"
     bgm_state = (
-        f"подключён ({config.bgm_path.name}, громкость {round(config.bgm_volume * 100)}%)"
+        f"active ({config.bgm_path.name}, volume {round(config.bgm_volume * 100)}%)"
         if config.bgm_available
-        else f"не найден ({config.bgm_path.name} отсутствует — клипы будут без фонового трека)"
+        else f"none (drop an audio track in UI or place {config.bgm_path.name} in app folder)"
     )
 
     hw_profile = server.processor._cutter.detect_hardware()  # noqa: SLF001
@@ -53,18 +83,29 @@ def main() -> None:
         else hw_profile.label
     )
 
-    print("=" * 60)
-    print(f"YouTube → Shorts server started! (default clips: {config.target_clips_count})")
-    print(f"Open in browser: http://{config.host}:{config.port}")
-    print(f"Acceleration: {hw_mode}")
-    print(f"Background track: {bgm_state}")
-    print("Press Ctrl+C to stop")
-    print("=" * 60)
+    print("=" * 64)
+    print(f"YouTube -> Shorts server started! (default clips: {config.target_clips_count})")
+    print(f"Open in browser: {url}")
+    print(f"Acceleration:    {hw_mode}")
+    print(f"Face tracking:   {'OpenCV YuNet' if server.processor._face_tracker.is_available() else 'Center crop'}")  # noqa: SLF001
+    print(f"Auto export dir: {config.export_downloads_dir}")
+    print(f"Background BGM:  {bgm_state}")
+    print("Close this window or press Ctrl+C to stop")
+    print("=" * 64)
+
+    open_browser_env = os.environ.get("SHORTS_OPEN_BROWSER")
+    should_open_browser = (
+        open_browser_env.lower() in {"1", "true", "yes"}
+        if open_browser_env is not None
+        else IS_FROZEN
+    )
+    if should_open_browser:
+        threading.Timer(0.7, lambda: webbrowser.open(url)).start()
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nОстановка сервера...")
+        print("\nStopping server...")
     finally:
         server.server_close()
 

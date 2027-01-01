@@ -46,6 +46,19 @@ A modular local web service written in **pure Python (OOP, built-in `http.server
 
 5. Open `http://127.0.0.1:8000` in your browser.
 
+## Portable Builds (Windows `.exe` & macOS)
+
+Friends can run the app on **their own hardware/GPU** without installing Python or FFmpeg:
+
+- **Build locally (Windows or macOS):**
+  ```bash
+  pip install -r requirements.txt pyinstaller
+  python build_app.py
+  ```
+  Produces `dist/YouTubeShorts-Windows.zip` (containing `YouTubeShorts.exe`) or `dist/YouTubeShorts-macOS.zip` with FFmpeg, FFprobe, and the YuNet face-tracking model bundled. On launch, the app auto-detects the local GPU (NVIDIA NVENC / Apple VideoToolbox / AMD AMF / Intel QSV / CPU) and opens the browser automatically.
+- **Automated GitHub Releases:** Pushing a `v*` tag (or triggering the **Build Portable Releases** workflow manually in GitHub Actions) automatically builds and publishes both `YouTubeShorts-Windows.zip` and `YouTubeShorts-macOS.zip`.
+- **macOS quick launcher:** macOS users who clone/download the repo can also double-click `start_mac.command`.
+
 ## Configuration
 
 All defaults live in `config.py` and can be overridden via environment variables:

@@ -6,5 +6,8 @@ venv/
 output/
 temp_download/
 uploads/
+build/
+dist/
+*.spec
 .DS_Store
 Thumbs.db

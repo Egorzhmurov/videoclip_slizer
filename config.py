@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-BASE_DIR: Path = Path(__file__).resolve().parent
+IS_FROZEN: bool = bool(getattr(sys, "frozen", False))
+RESOURCE_DIR: Path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+BASE_DIR: Path = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
+BUNDLED_BIN_DIR: Path = RESOURCE_DIR / "bin"
 OUTPUT_DIR: Path = BASE_DIR / "output"
 TEMP_DOWNLOAD_DIR: Path = BASE_DIR / "temp_download"
 BGM_UPLOAD_DIR: Path = BASE_DIR / "uploads"
 EXPORT_DOWNLOADS_DIR: Path = Path.home() / "Downloads" / "Video"
-YUNET_MODEL_PATH: Path = BASE_DIR / "models" / "face_detection_yunet_2023mar.onnx"
-WEB_STATIC_DIR: Path = BASE_DIR / "web" / "static"
+YUNET_MODEL_PATH: Path = RESOURCE_DIR / "models" / "face_detection_yunet_2023mar.onnx"
+WEB_STATIC_DIR: Path = RESOURCE_DIR / "web" / "static"
 BGM_PATH: Path = BASE_DIR / "zemlya.mp3"
 MAX_BGM_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB
 ALLOWED_AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
@@ -66,6 +70,8 @@ class AppConfig:
     """Параметры приложения, путей, нарезки видео и наложения звука."""
 
     base_dir: Path = BASE_DIR
+    resource_dir: Path = RESOURCE_DIR
+    bundled_bin_dir: Path = BUNDLED_BIN_DIR
     output_dir: Path = OUTPUT_DIR
     temp_download_dir: Path = TEMP_DOWNLOAD_DIR
     bgm_upload_dir: Path = BGM_UPLOAD_DIR
@@ -116,8 +122,17 @@ class AppConfig:
     face_tracking_sample_fps: float = FACE_TRACKING_SAMPLE_FPS
     auto_export_to_downloads: bool = AUTO_EXPORT_TO_DOWNLOADS
 
+    def configure_bundled_binaries(self) -> None:
+        """Добавляет встроенную папку bin/ (ffmpeg/ffprobe) в начало PATH для портативной сборки."""
+        if self.bundled_bin_dir.is_dir():
+            bin_str = str(self.bundled_bin_dir)
+            current_path = os.environ.get("PATH", "")
+            if bin_str not in current_path.split(os.pathsep):
+                os.environ["PATH"] = f"{bin_str}{os.pathsep}{current_path}" if current_path else bin_str
+
     def ensure_directories(self) -> None:
         """Создаёт рабочие директории output, temp_download и uploads, если их нет."""
+        self.configure_bundled_binaries()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.temp_download_dir.mkdir(parents=True, exist_ok=True)
         self.bgm_upload_dir.mkdir(parents=True, exist_ok=True)

@@ -54,8 +54,8 @@ class ClipSegment:
 class HardwareProfile:
     """Автоматически определённые возможности аппаратного ускорения на текущей системе."""
 
-    gpu_backend: str | None = None  # "nvenc" | "amf" | "qsv" | None
-    gpu_encoder: str | None = None  # "h264_nvenc" | "h264_amf" | "h264_qsv" | None
+    gpu_backend: str | None = None  # "nvenc" | "videotoolbox" | "amf" | "qsv" | None
+    gpu_encoder: str | None = None  # "h264_nvenc" | "h264_videotoolbox" | "h264_amf" | "h264_qsv" | None
     cuda_available: bool = False
     cuvid_decoders: tuple[str, ...] = ()
 
@@ -64,6 +64,8 @@ class HardwareProfile:
         if self.gpu_backend == "nvenc":
             extras = "CUDA + CUVID + NVENC" if self.cuda_available and self.cuvid_decoders else "NVENC"
             return f"NVIDIA ({extras})"
+        if self.gpu_backend == "videotoolbox":
+            return "Apple (VideoToolbox)"
         if self.gpu_backend == "amf":
             return "AMD (AMF)"
         if self.gpu_backend == "qsv":
@@ -125,7 +127,15 @@ class ShortsCutter:
                 )
                 return self._hw_profile
 
-            # 2. Проверяем AMD AMF
+            # 2. Проверяем Apple VideoToolbox (macOS M1/M2/M3/M4 и Intel Mac)
+            if self._probe_encoder(["-c:v", "h264_videotoolbox", "-q:v", "65"]):
+                self._hw_profile = HardwareProfile(
+                    gpu_backend="videotoolbox",
+                    gpu_encoder="h264_videotoolbox",
+                )
+                return self._hw_profile
+
+            # 3. Проверяем AMD AMF
             if self._probe_encoder(["-c:v", "h264_amf", "-quality", "speed"]):
                 self._hw_profile = HardwareProfile(
                     gpu_backend="amf",
@@ -572,6 +582,17 @@ class ShortsCutter:
                     str(self._config.video_crf),
                     "-b:v",
                     "0",
+                ]
+            )
+        elif hw.gpu_backend == "videotoolbox":
+            cmd.extend(
+                [
+                    "-c:v",
+                    "h264_videotoolbox",
+                    "-q:v",
+                    "65",
+                    "-realtime",
+                    "true",
                 ]
             )
         elif hw.gpu_backend == "amf":
