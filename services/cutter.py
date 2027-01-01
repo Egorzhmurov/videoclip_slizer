@@ -1,4 +1,4 @@
-"""Сервис анализа и нарезки видео в вертикальный формат 9:16 через ffmpeg/ffprobe."""
+"""Сервис анализа и нарезки видео в формат 9:16 через ffmpeg/ffprobe с автодетектом GPU/CPU."""
 
 from __future__ import annotations
 
@@ -6,11 +6,25 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 from config import AppConfig
 from i18n import DEFAULT_LANGUAGE, LocalizedRuntimeError
+
+_CUVID_DECODERS: dict[str, str] = {
+    "h264": "h264_cuvid",
+    "hevc": "hevc_cuvid",
+    "vp9": "vp9_cuvid",
+    "av1": "av1_cuvid",
+}
+
+_CUVID_SAFE_PIX_FMTS: set[str] = {
+    "yuv420p",
+    "yuvj420p",
+    "nv12",
+}
 
 
 @dataclass(frozen=True)
@@ -21,6 +35,8 @@ class VideoInfo:
     width: int
     height: int
     has_audio: bool
+    video_codec: str = ""
+    pix_fmt: str = ""
 
 
 @dataclass(frozen=True)
@@ -32,13 +48,37 @@ class ClipSegment:
     duration_sec: float
 
 
+@dataclass(frozen=True)
+class HardwareProfile:
+    """Автоматически определённые возможности аппаратного ускорения на текущей системе."""
+
+    gpu_backend: str | None = None  # "nvenc" | "amf" | "qsv" | None
+    gpu_encoder: str | None = None  # "h264_nvenc" | "h264_amf" | "h264_qsv" | None
+    cuda_available: bool = False
+    cuvid_decoders: tuple[str, ...] = ()
+
+    @property
+    def label(self) -> str:
+        if self.gpu_backend == "nvenc":
+            extras = "CUDA + CUVID + NVENC" if self.cuda_available and self.cuvid_decoders else "NVENC"
+            return f"NVIDIA ({extras})"
+        if self.gpu_backend == "amf":
+            return "AMD (AMF)"
+        if self.gpu_backend == "qsv":
+            return "Intel (QuickSync)"
+        return "CPU (libx264)"
+
+
 class ShortsCutter:
-    """Нарезает видео на вертикальные клипы 9:16 и накладывает фоновый трек."""
+    """Нарезает видео на вертикальные клипы 9:16 с автодетектом GPU (NVIDIA/AMD/Intel) и CPU-фолбэком."""
 
     def __init__(self, config: AppConfig) -> None:
         self._config = config
         self._ffmpeg = shutil.which("ffmpeg")
         self._ffprobe = shutil.which("ffprobe")
+        self._hw_lock = threading.Lock()
+        self._hw_profile: HardwareProfile | None = None
+        self._gpu_semaphore = threading.Semaphore(max(1, config.max_gpu_concurrent_jobs))
 
     def ensure_tools_available(self, lang: str = DEFAULT_LANGUAGE) -> None:
         """Проверяет доступность ffmpeg и ffprobe в системе."""
@@ -52,8 +92,102 @@ class ShortsCutter:
         if missing:
             raise LocalizedRuntimeError("err_tools_missing", lang=lang, missing=", ".join(missing))
 
+    def detect_hardware(self) -> HardwareProfile:
+        """Автоматически определяет рабочее GPU-ускорение на текущей машине (кешируется)."""
+        with self._hw_lock:
+            if self._hw_profile is not None:
+                return self._hw_profile
+
+            if not self._config.enable_hw_accel:
+                self._hw_profile = HardwareProfile()
+                return self._hw_profile
+
+            self._ffmpeg = self._ffmpeg or shutil.which("ffmpeg")
+            if not self._ffmpeg:
+                self._hw_profile = HardwareProfile()
+                return self._hw_profile
+
+            # 1. Проверяем NVIDIA NVENC (с 256x256, т.к. у NVENC минимальная ширина 145px)
+            if self._probe_encoder(["-c:v", "h264_nvenc", "-preset", "p1"]):
+                decoders_text = self._run_ffmpeg_query(["-hide_banner", "-decoders"])
+                hwaccels_text = self._run_ffmpeg_query(["-hide_banner", "-hwaccels"])
+                cuda_ok = "cuda" in hwaccels_text.lower()
+                cuvid = tuple(
+                    dec for dec in _CUVID_DECODERS.values() if dec in decoders_text
+                )
+                self._hw_profile = HardwareProfile(
+                    gpu_backend="nvenc",
+                    gpu_encoder="h264_nvenc",
+                    cuda_available=cuda_ok,
+                    cuvid_decoders=cuvid,
+                )
+                return self._hw_profile
+
+            # 2. Проверяем AMD AMF
+            if self._probe_encoder(["-c:v", "h264_amf", "-quality", "speed"]):
+                self._hw_profile = HardwareProfile(
+                    gpu_backend="amf",
+                    gpu_encoder="h264_amf",
+                )
+                return self._hw_profile
+
+            # 3. Проверяем Intel QuickSync
+            if self._probe_encoder(["-c:v", "h264_qsv", "-preset", "veryfast"]):
+                self._hw_profile = HardwareProfile(
+                    gpu_backend="qsv",
+                    gpu_encoder="h264_qsv",
+                )
+                return self._hw_profile
+
+            self._hw_profile = HardwareProfile()
+            return self._hw_profile
+
+    def _run_ffmpeg_query(self, args: list[str]) -> str:
+        assert self._ffmpeg is not None
+        try:
+            res = subprocess.run(
+                [self._ffmpeg, *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                check=False,
+            )
+            return res.stdout or ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+    def _probe_encoder(self, enc_args: list[str]) -> bool:
+        assert self._ffmpeg is not None
+        cmd = [
+            self._ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=256x256:d=0.1",
+            *enc_args,
+            "-f",
+            "null",
+            "-",
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=8,
+                check=False,
+            )
+            return res.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
     def probe_video(self, video_path: Path, lang: str = DEFAULT_LANGUAGE) -> VideoInfo:
-        """Считывает длительность, разрешение и наличие аудиодорожки через ffprobe."""
+        """Считывает длительность, разрешение, кодек и наличие аудиодорожки через ffprobe."""
         self.ensure_tools_available(lang=lang)
         assert self._ffprobe is not None
 
@@ -108,6 +242,8 @@ class ShortsCutter:
             width=int(video_stream.get("width") or 0),
             height=int(video_stream.get("height") or 0),
             has_audio=has_audio,
+            video_codec=str(video_stream.get("codec_name") or "").lower(),
+            pix_fmt=str(video_stream.get("pix_fmt") or "").lower(),
         )
 
     def plan_segments(self, duration: float, clips_count: int | None = None) -> list[ClipSegment]:
@@ -131,7 +267,6 @@ class ShortsCutter:
         for idx in range(clip_count):
             offset_in_slot = max(0.0, (slot_duration - clip_duration) / 2.0)
             start_sec = idx * slot_duration + offset_in_slot
-            # Гарантируем, что клип не выйдет за пределы исходного ролика
             remaining = max(0.5, duration - start_sec)
             actual_duration = min(clip_duration, remaining)
             segments.append(
@@ -151,25 +286,55 @@ class ShortsCutter:
         has_audio: bool,
         bgm_path: Path | None = None,
         lang: str = DEFAULT_LANGUAGE,
+        video_info: VideoInfo | None = None,
+        prefer_gpu: bool = True,
     ) -> Path:
-        """Нарезает один вертикальный клип (9:16) и при наличии подмешивает фоновый трек."""
+        """Нарезает один вертикальный клип (9:16), используя GPU при наличии с безопасным фолбэком на CPU."""
         self.ensure_tools_available(lang=lang)
         assert self._ffmpeg is not None
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temp_output = output_path.with_name(f".tmp_{output_path.name}")
-
         use_bgm = bgm_path is not None and bgm_path.is_file()
-        cmd = self._build_ffmpeg_command(
+        effective_bgm = bgm_path if use_bgm else None
+
+        hw = self.detect_hardware() if prefer_gpu else HardwareProfile()
+        if prefer_gpu and hw.gpu_backend is not None:
+            gpu_cmd = self._build_gpu_command(
+                source_path=source_path,
+                segment=segment,
+                output_path=temp_output,
+                has_audio=has_audio,
+                bgm_path=effective_bgm,
+                hw=hw,
+                video_info=video_info,
+            )
+            with self._gpu_semaphore:
+                gpu_result = subprocess.run(
+                    gpu_cmd,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
+            if gpu_result.returncode == 0 and temp_output.is_file() and temp_output.stat().st_size > 0:
+                os.replace(temp_output, output_path)
+                return output_path
+            if temp_output.exists():
+                temp_output.unlink(missing_ok=True)
+            # Если GPU-команда не сработала (например, редкий формат пикселей или лимит сессий),
+            # прозрачно переходим на надёжный CPU-фолбэк.
+
+        cpu_cmd = self._build_cpu_command(
             source_path=source_path,
             segment=segment,
             output_path=temp_output,
             has_audio=has_audio,
-            bgm_path=bgm_path if use_bgm else None,
+            bgm_path=effective_bgm,
         )
-
         result = subprocess.run(
-            cmd,
+            cpu_cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -191,7 +356,145 @@ class ShortsCutter:
         os.replace(temp_output, output_path)
         return output_path
 
-    def _build_ffmpeg_command(
+    def _compute_cuvid_crop(self, width: int, height: int) -> str | None:
+        """Рассчитывает параметры -crop top x bottom x left x right для центрального кропа 9:16."""
+        if width < 256 or height < 256:
+            return None
+        target_ratio = self._config.output_width / self._config.output_height
+        src_ratio = width / height
+        if src_ratio > target_ratio:
+            crop_w = int((height * target_ratio) // 2) * 2
+            crop_w = max(2, min(width, crop_w))
+            total_x = width - crop_w
+            left = (total_x // 4) * 2
+            right = total_x - left
+            return f"0x0x{left}x{right}"
+        crop_h = int((width / target_ratio) // 2) * 2
+        crop_h = max(2, min(height, crop_h))
+        total_y = height - crop_h
+        top = (total_y // 4) * 2
+        bottom = total_y - top
+        return f"{top}x{bottom}x0x0"
+
+    def _build_gpu_command(
+        self,
+        source_path: Path,
+        segment: ClipSegment,
+        output_path: Path,
+        has_audio: bool,
+        bgm_path: Path | None,
+        hw: HardwareProfile,
+        video_info: VideoInfo | None,
+    ) -> list[str]:
+        assert self._ffmpeg is not None
+        width = self._config.output_width
+        height = self._config.output_height
+
+        # Проверяем возможность полного zero-copy CUDA/CUVID пайплайна на NVIDIA
+        cuvid_decoder: str | None = None
+        cuvid_crop: str | None = None
+        if (
+            hw.gpu_backend == "nvenc"
+            and hw.cuda_available
+            and video_info is not None
+            and (not video_info.pix_fmt or video_info.pix_fmt in _CUVID_SAFE_PIX_FMTS)
+        ):
+            candidate_dec = _CUVID_DECODERS.get(video_info.video_codec)
+            if candidate_dec and candidate_dec in hw.cuvid_decoders:
+                cuvid_crop = self._compute_cuvid_crop(video_info.width, video_info.height)
+                if cuvid_crop is not None:
+                    cuvid_decoder = candidate_dec
+
+        cmd: list[str] = [
+            self._ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+        ]
+
+        if cuvid_decoder and cuvid_crop:
+            cmd.extend(
+                [
+                    "-hwaccel",
+                    "cuda",
+                    "-hwaccel_output_format",
+                    "cuda",
+                    "-c:v",
+                    cuvid_decoder,
+                    "-crop",
+                    cuvid_crop,
+                    "-resize",
+                    f"{width}x{height}",
+                ]
+            )
+        elif hw.gpu_backend == "nvenc" and hw.cuda_available:
+            cmd.extend(["-hwaccel", "cuda"])
+
+        cmd.extend(["-ss", f"{segment.start_sec:.3f}", "-i", str(source_path)])
+
+        if bgm_path is not None:
+            cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
+
+        if cuvid_decoder and cuvid_crop:
+            # Видео уже кропнуто и отмасштабировано в VRAM — передаём 0:v:0 напрямую в NVENC
+            self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path)
+        else:
+            video_filter = (
+                "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)',"
+                f"scale={width}:{height}:flags=fast_bilinear,setsar=1,format=yuv420p"
+            )
+            self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path)
+
+        if hw.gpu_backend == "nvenc":
+            cmd.extend(
+                [
+                    "-c:v",
+                    "h264_nvenc",
+                    "-preset",
+                    "p1",
+                    "-rc",
+                    "vbr",
+                    "-cq",
+                    str(self._config.video_crf),
+                    "-b:v",
+                    "0",
+                ]
+            )
+        elif hw.gpu_backend == "amf":
+            cmd.extend(
+                [
+                    "-c:v",
+                    "h264_amf",
+                    "-quality",
+                    "speed",
+                    "-rc",
+                    "cqp",
+                    "-qp_i",
+                    str(self._config.video_crf),
+                    "-qp_p",
+                    str(self._config.video_crf),
+                ]
+            )
+        elif hw.gpu_backend == "qsv":
+            cmd.extend(
+                [
+                    "-c:v",
+                    "h264_qsv",
+                    "-preset",
+                    "veryfast",
+                    "-global_quality",
+                    str(self._config.video_crf),
+                ]
+            )
+
+        cmd.extend(["-movflags", "+faststart"])
+        if has_audio or bgm_path is not None:
+            cmd.extend(["-c:a", self._config.audio_codec, "-b:a", self._config.audio_bitrate])
+        cmd.append(str(output_path))
+        return cmd
+
+    def _build_cpu_command(
         self,
         source_path: Path,
         segment: ClipSegment,
@@ -202,9 +505,10 @@ class ShortsCutter:
         assert self._ffmpeg is not None
         width = self._config.output_width
         height = self._config.output_height
+        # Сначала кропаем центр до 9:16, затем масштабируем — в ~3 раза меньше пикселей для скейла
         video_filter = (
-            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{height},setsar=1,format=yuv420p"
+            "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)',"
+            f"scale={width}:{height}:flags=fast_bilinear,setsar=1,format=yuv420p"
         )
 
         cmd: list[str] = [
@@ -222,73 +526,12 @@ class ShortsCutter:
         if bgm_path is not None:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
 
-        if has_audio and bgm_path is not None:
-            bgm_vol = self._config.bgm_volume
-            orig_vol = self._config.original_audio_volume
-            filter_complex = (
-                f"[0:v]{video_filter}[vout];"
-                f"[0:a]volume={orig_vol:.2f}[orig];"
-                f"[1:a]volume={bgm_vol:.2f}[bgm];"
-                f"[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
-            )
-            cmd.extend(
-                [
-                    "-filter_complex",
-                    filter_complex,
-                    "-map",
-                    "[vout]",
-                    "-map",
-                    "[aout]",
-                    "-t",
-                    f"{segment.duration_sec:.3f}",
-                ]
-            )
-        elif not has_audio and bgm_path is not None:
-            bgm_vol = self._config.bgm_volume
-            filter_complex = (
-                f"[0:v]{video_filter}[vout];"
-                f"[1:a]volume={bgm_vol:.2f}[aout]"
-            )
-            cmd.extend(
-                [
-                    "-filter_complex",
-                    filter_complex,
-                    "-map",
-                    "[vout]",
-                    "-map",
-                    "[aout]",
-                    "-t",
-                    f"{segment.duration_sec:.3f}",
-                ]
-            )
-        elif has_audio:
-            cmd.extend(
-                [
-                    "-vf",
-                    video_filter,
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "0:a:0",
-                    "-t",
-                    f"{segment.duration_sec:.3f}",
-                ]
-            )
-        else:
-            cmd.extend(
-                [
-                    "-vf",
-                    video_filter,
-                    "-map",
-                    "0:v:0",
-                    "-an",
-                    "-t",
-                    f"{segment.duration_sec:.3f}",
-                ]
-            )
+        self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path)
 
         cmd.extend(
             [
+                "-threads",
+                str(self._config.ffmpeg_threads_per_worker),
                 "-c:v",
                 self._config.video_codec,
                 "-preset",
@@ -312,3 +555,56 @@ class ShortsCutter:
 
         cmd.append(str(output_path))
         return cmd
+
+    def _append_audio_mapping_zerocopy(
+        self,
+        cmd: list[str],
+        segment: ClipSegment,
+        has_audio: bool,
+        bgm_path: Path | None,
+    ) -> None:
+        if has_audio and bgm_path is not None:
+            bgm_vol = self._config.bgm_volume
+            orig_vol = self._config.original_audio_volume
+            filter_complex = (
+                f"[0:a]volume={orig_vol:.2f}[orig];"
+                f"[1:a]volume={bgm_vol:.2f}[bgm];"
+                "[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+            )
+            cmd.extend(["-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[aout]"])
+        elif not has_audio and bgm_path is not None:
+            bgm_vol = self._config.bgm_volume
+            cmd.extend(["-filter_complex", f"[1:a]volume={bgm_vol:.2f}[aout]", "-map", "0:v:0", "-map", "[aout]"])
+        elif has_audio:
+            cmd.extend(["-map", "0:v:0", "-map", "0:a:0"])
+        else:
+            cmd.extend(["-map", "0:v:0", "-an"])
+        cmd.extend(["-t", f"{segment.duration_sec:.3f}"])
+
+    def _append_filter_and_mapping(
+        self,
+        cmd: list[str],
+        video_filter: str,
+        segment: ClipSegment,
+        has_audio: bool,
+        bgm_path: Path | None,
+    ) -> None:
+        if has_audio and bgm_path is not None:
+            bgm_vol = self._config.bgm_volume
+            orig_vol = self._config.original_audio_volume
+            filter_complex = (
+                f"[0:v]{video_filter}[vout];"
+                f"[0:a]volume={orig_vol:.2f}[orig];"
+                f"[1:a]volume={bgm_vol:.2f}[bgm];"
+                "[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+            )
+            cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]"])
+        elif not has_audio and bgm_path is not None:
+            bgm_vol = self._config.bgm_volume
+            filter_complex = f"[0:v]{video_filter}[vout];[1:a]volume={bgm_vol:.2f}[aout]"
+            cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]"])
+        elif has_audio:
+            cmd.extend(["-vf", video_filter, "-map", "0:v:0", "-map", "0:a:0"])
+        else:
+            cmd.extend(["-vf", video_filter, "-map", "0:v:0", "-an"])
+        cmd.extend(["-t", f"{segment.duration_sec:.3f}"])

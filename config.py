@@ -24,10 +24,22 @@ MAX_CLIP_DURATION: float = 45.0
 OUTPUT_WIDTH: int = 1080
 OUTPUT_HEIGHT: int = 1920
 VIDEO_CODEC: str = "libx264"
-VIDEO_PRESET: str = "veryfast"
+VIDEO_PRESET: str = "superfast"
 VIDEO_CRF: int = 23
 AUDIO_CODEC: str = "aac"
 AUDIO_BITRATE: str = "128k"
+
+MAX_DOWNLOAD_HEIGHT: int = 1080
+DOWNLOAD_CONCURRENT_FRAGMENTS: int = 8
+DOWNLOAD_HTTP_CHUNK_SIZE: int = 10 * 1024 * 1024  # 10 MB chunks bypass YouTube throttling
+
+_CPU_COUNT: int = os.cpu_count() or 4
+MAX_PARALLEL_WORKERS: int = min(8, max(2, _CPU_COUNT // 4))
+FFMPEG_THREADS_PER_WORKER: int = max(2, _CPU_COUNT // max(1, MAX_PARALLEL_WORKERS))
+
+ENABLE_HW_ACCEL: bool = os.environ.get("SHORTS_HW_ACCEL", "1").lower() not in {"0", "false", "no"}
+ENABLE_HYBRID_GPU_CPU: bool = True
+MAX_GPU_CONCURRENT_JOBS: int = int(os.environ.get("SHORTS_GPU_WORKERS", "4"))
 
 BGM_VOLUME: float = 0.12
 ORIGINAL_AUDIO_VOLUME: float = 1.0
@@ -59,6 +71,15 @@ class AppConfig:
     video_crf: int = VIDEO_CRF
     audio_codec: str = AUDIO_CODEC
     audio_bitrate: str = AUDIO_BITRATE
+
+    max_download_height: int = MAX_DOWNLOAD_HEIGHT
+    download_concurrent_fragments: int = DOWNLOAD_CONCURRENT_FRAGMENTS
+    download_http_chunk_size: int = DOWNLOAD_HTTP_CHUNK_SIZE
+    max_parallel_workers: int = MAX_PARALLEL_WORKERS
+    ffmpeg_threads_per_worker: int = FFMPEG_THREADS_PER_WORKER
+    enable_hw_accel: bool = ENABLE_HW_ACCEL
+    enable_hybrid_gpu_cpu: bool = ENABLE_HYBRID_GPU_CPU
+    max_gpu_concurrent_jobs: int = MAX_GPU_CONCURRENT_JOBS
 
     bgm_volume: float = BGM_VOLUME
     original_audio_volume: float = ORIGINAL_AUDIO_VOLUME

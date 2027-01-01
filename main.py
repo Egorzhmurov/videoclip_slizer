@@ -14,7 +14,12 @@ def create_server(config: AppConfig | None = None) -> ShortsHTTPServer:
     app_config = config or AppConfig()
     app_config.ensure_directories()
 
-    downloader = VideoDownloader(temp_dir=app_config.temp_download_dir)
+    downloader = VideoDownloader(
+        temp_dir=app_config.temp_download_dir,
+        max_height=app_config.max_download_height,
+        concurrent_fragments=app_config.download_concurrent_fragments,
+        http_chunk_size=app_config.download_http_chunk_size,
+    )
     cutter = ShortsCutter(config=app_config)
     processor = ShortsProcessor(
         config=app_config,
@@ -35,11 +40,19 @@ def main() -> None:
         else f"не найден ({config.bgm_path.name} отсутствует — клипы будут без фонового трека)"
     )
 
+    hw_profile = server.processor._cutter.detect_hardware()  # noqa: SLF001
+    hw_mode = (
+        f"{hw_profile.label} + CPU hybrid"
+        if hw_profile.gpu_backend and config.enable_hybrid_gpu_cpu
+        else hw_profile.label
+    )
+
     print("=" * 60)
-    print(f"Сервис YouTube → Шортсы запущен! (по умолчанию клипов: {config.target_clips_count})")
-    print(f"Откройте в браузере: http://{config.host}:{config.port}")
-    print(f"Фоновый трек: {bgm_state}")
-    print("Для остановки нажмите Ctrl+C")
+    print(f"YouTube → Shorts server started! (default clips: {config.target_clips_count})")
+    print(f"Open in browser: http://{config.host}:{config.port}")
+    print(f"Acceleration: {hw_mode}")
+    print(f"Background track: {bgm_state}")
+    print("Press Ctrl+C to stop")
     print("=" * 60)
 
     try:

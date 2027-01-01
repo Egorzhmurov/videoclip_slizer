@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import concurrent.futures
+import os
 import shutil
 import threading
 import uuid
@@ -17,7 +19,7 @@ from i18n import (
     normalize_lang,
     translate,
 )
-from services.cutter import ShortsCutter
+from services.cutter import ClipSegment, ShortsCutter
 from services.downloader import VideoDownloader
 
 
@@ -167,6 +169,8 @@ class ShortsProcessor:
         snapshot["default_clips_count"] = self._config.target_clips_count
         snapshot["min_clips_count"] = self._config.min_clips_count
         snapshot["max_clips_count"] = self._config.max_clips_count
+        hw = self._cutter.detect_hardware()
+        snapshot["hw_accel"] = hw.label
         return snapshot
 
     def _validate_clips_count(self, clips_count: int | None, lang: str = DEFAULT_LANGUAGE) -> int:
@@ -250,16 +254,34 @@ class ShortsProcessor:
                 self._status.message_key = "status_cutting_init"
                 self._status.message_params = {"total": len(segments)}
 
-            for segment in segments:
-                with self._lock:
-                    self._status.message_key = "status_cutting_clip"
-                    self._status.message_params = {
-                        "current": segment.index,
-                        "total": len(segments),
-                    }
+            total_segments = len(segments)
+            hw = self._cutter.detect_hardware()
+            use_hybrid = (
+                hw.gpu_backend is not None
+                and self._config.enable_hybrid_gpu_cpu
+                and (os.cpu_count() or 4) >= 8
+            )
+            if use_hybrid:
+                max_workers = max(
+                    1,
+                    min(
+                        self._config.max_gpu_concurrent_jobs + self._config.max_parallel_workers,
+                        total_segments,
+                        10,
+                    ),
+                )
+            elif hw.gpu_backend is not None:
+                max_workers = max(1, min(self._config.max_gpu_concurrent_jobs, total_segments))
+            else:
+                max_workers = max(1, min(self._config.max_parallel_workers, total_segments))
 
+            def process_segment(segment: ClipSegment) -> ClipItem:
                 filename = f"short_{segment.index:02d}.mp4"
                 clip_path = output_job_dir / filename
+                # В гибридном режиме равномерно распределяем клипы между GPU и CPU
+                prefer_gpu = hw.gpu_backend is not None and (
+                    not use_hybrid or (segment.index % 2 == 1)
+                )
                 self._cutter.cut_clip(
                     source_path=downloaded.file_path,
                     segment=segment,
@@ -267,9 +289,10 @@ class ShortsProcessor:
                     has_audio=video_info.has_audio,
                     bgm_path=bgm_path,
                     lang=lang,
+                    video_info=video_info,
+                    prefer_gpu=prefer_gpu,
                 )
-
-                clip_item = ClipItem(
+                return ClipItem(
                     index=segment.index,
                     filename=filename,
                     url=f"/clips/{job_id}/{filename}",
@@ -279,9 +302,19 @@ class ShortsProcessor:
                     size_bytes=clip_path.stat().st_size,
                 )
 
-                with self._lock:
-                    self._status.clips.append(clip_item)
-                    self._status.completed_clips = len(self._status.clips)
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = [executor.submit(process_segment, seg) for seg in segments]
+                for future in concurrent.futures.as_completed(futures):
+                    clip_item = future.result()
+                    with self._lock:
+                        self._status.clips.append(clip_item)
+                        self._status.clips.sort(key=lambda item: item.index)
+                        self._status.completed_clips = len(self._status.clips)
+                        self._status.message_key = "status_cutting_clip"
+                        self._status.message_params = {
+                            "current": self._status.completed_clips,
+                            "total": total_segments,
+                        }
 
             with self._lock:
                 self._status.state = "completed"

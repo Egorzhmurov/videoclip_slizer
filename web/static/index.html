@@ -778,7 +778,15 @@
         const key = `${status.job_id}:${clip.filename}`;
         if (!renderedClipKeys.has(key)) {
           renderedClipKeys.add(key);
-          clipsGrid.appendChild(createClipCard(clip));
+          const card = createClipCard(clip);
+          const nextCard = Array.from(clipsGrid.children).find(
+            (el) => Number(el.dataset.clipIndex || 0) > clip.index
+          );
+          if (nextCard) {
+            clipsGrid.insertBefore(card, nextCard);
+          } else {
+            clipsGrid.appendChild(card);
+          }
         }
       }
 

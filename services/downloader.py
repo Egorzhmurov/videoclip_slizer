@@ -40,8 +40,25 @@ class DownloadedVideo:
 class VideoDownloader:
     """Скачивает видео с YouTube с помощью Python API yt-dlp (или системного yt-dlp)."""
 
-    def __init__(self, temp_dir: Path) -> None:
+    def __init__(
+        self,
+        temp_dir: Path,
+        max_height: int = 1080,
+        concurrent_fragments: int = 8,
+        http_chunk_size: int = 10 * 1024 * 1024,
+    ) -> None:
         self._temp_dir = temp_dir
+        self._max_height = max_height
+        self._concurrent_fragments = concurrent_fragments
+        self._http_chunk_size = http_chunk_size
+
+    def _build_format_selector(self) -> str:
+        h = self._max_height
+        return (
+            f"bestvideo[height<={h}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"best[height<={h}][ext=mp4]/best[height<={h}]/best"
+        )
 
     @staticmethod
     def validate_url(url: str, lang: str = DEFAULT_LANGUAGE) -> str:
@@ -104,12 +121,14 @@ class VideoDownloader:
                 on_progress(100.0, "status_merging", {})
 
         ydl_opts: dict = {
-            "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            "format": self._build_format_selector(),
             "merge_output_format": "mp4",
             "outtmpl": output_template,
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
+            "concurrent_fragment_downloads": self._concurrent_fragments,
+            "http_chunk_size": self._http_chunk_size,
             "progress_hooks": [progress_hook],
         }
         if ffmpeg_bin:
@@ -148,8 +167,12 @@ class VideoDownloader:
             "--no-playlist",
             "--newline",
             "--write-info-json",
+            "-N",
+            str(self._concurrent_fragments),
+            "--http-chunk-size",
+            str(self._http_chunk_size),
             "-f",
-            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+            self._build_format_selector(),
             "--merge-output-format",
             "mp4",
             "-o",
