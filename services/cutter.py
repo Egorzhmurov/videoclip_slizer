@@ -108,12 +108,13 @@ class ShortsCutter:
             has_audio=has_audio,
         )
 
-    def plan_segments(self, duration: float) -> list[ClipSegment]:
-        """Рассчитывает до 15 непересекающихся сегментов, равномерно покрывающих видео."""
+    def plan_segments(self, duration: float, clips_count: int | None = None) -> list[ClipSegment]:
+        """Рассчитывает непересекающиеся сегменты, равномерно покрывающие видео."""
         if duration <= 0:
             return []
 
-        target_count = self._config.target_clips_count
+        target_count = clips_count if clips_count is not None else self._config.target_clips_count
+        target_count = max(self._config.min_clips_count, min(self._config.max_clips_count, target_count))
         min_dur = self._config.min_clip_duration
         max_dur = self._config.max_clip_duration
 

@@ -16,6 +16,8 @@ HOST: str = os.environ.get("SHORTS_HOST", "127.0.0.1")
 PORT: int = int(os.environ.get("SHORTS_PORT", "8000"))
 
 TARGET_CLIPS_COUNT: int = 15
+MIN_CLIPS_COUNT: int = 1
+MAX_CLIPS_COUNT: int = 100
 MIN_CLIP_DURATION: float = 2.0
 MAX_CLIP_DURATION: float = 45.0
 
@@ -45,6 +47,8 @@ class AppConfig:
     port: int = PORT
 
     target_clips_count: int = TARGET_CLIPS_COUNT
+    min_clips_count: int = MIN_CLIPS_COUNT
+    max_clips_count: int = MAX_CLIPS_COUNT
     min_clip_duration: float = MIN_CLIP_DURATION
     max_clip_duration: float = MAX_CLIP_DURATION
 

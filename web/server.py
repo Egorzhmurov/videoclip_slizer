@@ -73,8 +73,20 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Поле 'url' обязательно и должно быть строкой."})
             return
 
+        raw_clips_count = body.get("clips_count")
+        clips_count: int | None = None
+        if raw_clips_count is not None and raw_clips_count != "":
+            if isinstance(raw_clips_count, bool):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Поле 'clips_count' должно быть целым числом."})
+                return
+            try:
+                clips_count = int(raw_clips_count)
+            except (TypeError, ValueError):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Поле 'clips_count' должно быть целым числом."})
+                return
+
         try:
-            status = self.app_server.processor.start_job(url)
+            status = self.app_server.processor.start_job(url, clips_count=clips_count)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return

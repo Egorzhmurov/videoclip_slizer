@@ -77,11 +77,16 @@ class ShortsProcessor:
         """Возвращает потокобезопасный снимок текущего статуса."""
         with self._lock:
             self._status.bgm_enabled = self._config.bgm_available
-            return self._status.to_dict()
+            snapshot = self._status.to_dict()
+            snapshot["default_clips_count"] = self._config.target_clips_count
+            snapshot["min_clips_count"] = self._config.min_clips_count
+            snapshot["max_clips_count"] = self._config.max_clips_count
+            return snapshot
 
-    def start_job(self, url: str) -> dict:
+    def start_job(self, url: str, clips_count: int | None = None) -> dict:
         """Запускает фоновый пайплайн скачивания и нарезки для переданной ссылки."""
         valid_url = self._downloader.validate_url(url)
+        requested_clips = self._validate_clips_count(clips_count)
         self._cutter.ensure_tools_available()
         self._config.ensure_directories()
 
@@ -98,22 +103,37 @@ class ShortsProcessor:
                 bgm_enabled=self._config.bgm_available,
                 bgm_volume_percent=round(self._config.bgm_volume * 100),
                 download_progress=0.0,
-                total_clips=self._config.target_clips_count,
+                total_clips=requested_clips,
                 completed_clips=0,
                 clips=[],
                 error=None,
             )
             snapshot = self._status.to_dict()
+            snapshot["default_clips_count"] = self._config.target_clips_count
+            snapshot["min_clips_count"] = self._config.min_clips_count
+            snapshot["max_clips_count"] = self._config.max_clips_count
 
         worker = threading.Thread(
             target=self._run_pipeline,
-            args=(job_id, valid_url),
+            args=(job_id, valid_url, requested_clips),
             name=f"shorts-worker-{job_id}",
             daemon=True,
         )
         self._worker_thread = worker
         worker.start()
         return snapshot
+
+    def _validate_clips_count(self, clips_count: int | None) -> int:
+        if clips_count is None:
+            return self._config.target_clips_count
+        if isinstance(clips_count, bool) or not isinstance(clips_count, int):
+            raise ValueError("Количество клипов должно быть целым числом.")
+        if clips_count < self._config.min_clips_count or clips_count > self._config.max_clips_count:
+            raise ValueError(
+                f"Количество клипов должно быть от {self._config.min_clips_count} "
+                f"до {self._config.max_clips_count}."
+            )
+        return clips_count
 
     def resolve_clip_path(self, job_id: str, filename: str) -> Path | None:
         """Безопасно возвращает путь к готовому клипу внутри output/."""
@@ -135,7 +155,7 @@ class ShortsProcessor:
             return None
         return candidate
 
-    def _run_pipeline(self, job_id: str, url: str) -> None:
+    def _run_pipeline(self, job_id: str, url: str, requested_clips: int) -> None:
         temp_job_dir = self._config.temp_download_dir / job_id
         output_job_dir = self._config.output_dir / job_id
         output_job_dir.mkdir(parents=True, exist_ok=True)
@@ -155,7 +175,7 @@ class ShortsProcessor:
             )
 
             video_info = self._cutter.probe_video(downloaded.file_path)
-            segments = self._cutter.plan_segments(video_info.duration)
+            segments = self._cutter.plan_segments(video_info.duration, clips_count=requested_clips)
             if not segments:
                 raise RuntimeError("Не удалось разбить видео на фрагменты.")
 

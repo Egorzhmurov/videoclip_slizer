@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YouTube → 15 шортсов</title>
+  <title>YouTube → Шортсы</title>
   <style>
     :root {
       --bg: #0e1015;
@@ -100,6 +100,7 @@
       display: flex;
       gap: 12px;
       flex-wrap: wrap;
+      align-items: center;
     }
 
     .url-input {
@@ -121,6 +122,48 @@
     }
 
     .url-input:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .count-field {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 48px;
+      padding: 0 12px 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f1219;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .count-field:focus-within {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(255, 59, 92, 0.2);
+    }
+
+    .count-label {
+      font-size: 0.88rem;
+      color: var(--muted);
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    .count-input {
+      width: 64px;
+      height: 36px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 1rem;
+      font-weight: 600;
+      text-align: center;
+      outline: none;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .count-input:disabled {
       opacity: 0.65;
       cursor: not-allowed;
     }
@@ -351,7 +394,7 @@
 <body>
   <div class="container">
     <header>
-      <h1>YouTube → 15 шортсов</h1>
+      <h1>YouTube → Шортсы</h1>
       <p class="subtitle">Вертикальная нарезка 9:16 с предпросмотром и скачиванием по мере готовности</p>
       <div id="bgmBadge" class="bgm-badge">
         <span class="bgm-dot"></span>
@@ -369,6 +412,19 @@
           autocomplete="off"
           required
         />
+        <label class="count-field" for="clipsCountInput" title="Сколько вертикальных клипов нарезать">
+          <span class="count-label">Клипов:</span>
+          <input
+            id="clipsCountInput"
+            class="count-input"
+            type="number"
+            min="1"
+            max="100"
+            step="1"
+            value="15"
+            required
+          />
+        </label>
         <button id="sliceBtn" class="submit-btn" type="submit">
           <span class="spinner" aria-hidden="true"></span>
           <span id="sliceBtnText">Нарезать</span>
@@ -397,6 +453,7 @@
   <script>
     const sliceForm = document.getElementById("sliceForm");
     const urlInput = document.getElementById("urlInput");
+    const clipsCountInput = document.getElementById("clipsCountInput");
     const sliceBtn = document.getElementById("sliceBtn");
     const sliceBtnText = document.getElementById("sliceBtnText");
     const statusBox = document.getElementById("statusBox");
@@ -505,9 +562,13 @@
 
       const isRunning = Boolean(status.is_running);
       urlInput.disabled = isRunning;
+      clipsCountInput.disabled = isRunning;
       sliceBtn.disabled = isRunning;
       sliceBtn.classList.toggle("loading", isRunning);
       sliceBtnText.textContent = isRunning ? "Обработка..." : "Нарезать";
+
+      if (status.min_clips_count) clipsCountInput.min = String(status.min_clips_count);
+      if (status.max_clips_count) clipsCountInput.max = String(status.max_clips_count);
 
       statusBox.classList.remove("error", "completed");
       if (status.state === "error") {
@@ -586,7 +647,14 @@
     sliceForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       const url = urlInput.value.trim();
+      const clipsCount = Number.parseInt(clipsCountInput.value, 10);
       if (!url) return;
+
+      if (!Number.isInteger(clipsCount) || clipsCount < 1) {
+        statusBox.classList.add("error");
+        statusMessage.textContent = "Укажите корректное количество клипов (минимум 1).";
+        return;
+      }
 
       sliceBtn.disabled = true;
       sliceBtn.classList.add("loading");
@@ -597,7 +665,7 @@
         const response = await fetch("/api/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url }),
+          body: JSON.stringify({ url, clips_count: clipsCount }),
         });
         const data = await response.json();
         if (!response.ok) {

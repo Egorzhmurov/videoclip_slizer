@@ -36,7 +36,7 @@ def main() -> None:
     )
 
     print("=" * 60)
-    print(f"Сервис YouTube → {config.target_clips_count} шортсов запущен!")
+    print(f"Сервис YouTube → Шортсы запущен! (по умолчанию клипов: {config.target_clips_count})")
     print(f"Откройте в браузере: http://{config.host}:{config.port}")
     print(f"Фоновый трек: {bgm_state}")
     print("Для остановки нажмите Ctrl+C")
