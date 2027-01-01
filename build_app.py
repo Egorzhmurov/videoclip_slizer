@@ -32,6 +32,7 @@ def build(onefile: bool = False, bundle_ffmpeg: bool = True, make_zip: bool = Tr
     sep = ";" if os.name == "nt" else ":"
     index_html = ROOT_DIR / "web" / "static" / "index.html"
     yunet_model = ROOT_DIR / "models" / "face_detection_yunet_2023mar.onnx"
+    icon_path = ROOT_DIR / "assets" / "app.ico"
 
     if not index_html.is_file():
         raise RuntimeError(f"Missing frontend file: {index_html}")
@@ -59,6 +60,9 @@ def build(onefile: bool = False, bundle_ffmpeg: bool = True, make_zip: bool = Tr
         "--hidden-import",
         "numpy",
     ]
+
+    if os.name == "nt" and icon_path.is_file():
+        cmd.extend(["--icon", str(icon_path)])
 
     if bundle_ffmpeg:
         ffmpeg_path = _find_binary("ffmpeg")
@@ -95,9 +99,35 @@ def build(onefile: bool = False, bundle_ffmpeg: bool = True, make_zip: bool = Tr
                     zf.write(file_path, arcname=str(arcname))
         size_mb = zip_path.stat().st_size / (1024 * 1024)
         print(f"Archive ready: {zip_path} ({size_mb:.1f} MB)")
-        return zip_path
 
-    return app_folder
+    if os.name == "nt":
+        iscc = _find_iscc()
+        iss_file = ROOT_DIR / "installer.iss"
+        if iscc and iss_file.is_file():
+            print(f"Building Windows Setup wizard with Inno Setup: {iscc}")
+            subprocess.run([str(iscc), str(iss_file)], cwd=str(ROOT_DIR), check=True)
+            setup_exe = DIST_DIR / f"{APP_NAME}-Setup.exe"
+            if setup_exe.is_file():
+                setup_mb = setup_exe.stat().st_size / (1024 * 1024)
+                print(f"Installer ready: {setup_exe} ({setup_mb:.1f} MB)")
+                return setup_exe
+
+    return zip_path if make_zip else app_folder
+
+
+def _find_iscc() -> Path | None:
+    found = shutil.which("iscc") or shutil.which("ISCC")
+    if found:
+        return Path(found)
+    candidates = [
+        Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
+        Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
+        Path.home() / "AppData" / "Local" / "Programs" / "Inno Setup 6" / "ISCC.exe",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 def main() -> None:

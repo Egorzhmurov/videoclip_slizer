@@ -100,7 +100,16 @@ def main() -> None:
         else IS_FROZEN
     )
     if should_open_browser:
-        threading.Timer(0.7, lambda: webbrowser.open(url)).start()
+        def _open_url() -> None:
+            try:
+                if os.name == "nt":
+                    os.startfile(url)  # type: ignore[attr-defined]
+                else:
+                    webbrowser.open(url)
+            except Exception:  # noqa: BLE001
+                webbrowser.open(url)
+
+        threading.Timer(0.6, _open_url).start()
 
     try:
         server.serve_forever()
