@@ -28,7 +28,9 @@ TARGET_CLIPS_COUNT: int = 15
 MIN_CLIPS_COUNT: int = 1
 MAX_CLIPS_COUNT: int = 100
 MIN_CLIP_DURATION: float = 2.0
-MAX_CLIP_DURATION: float = 45.0
+RANDOM_CLIP_MIN_DURATION: float = 15.0
+RANDOM_CLIP_MAX_DURATION: float = 60.0
+MAX_CLIP_DURATION: float = 60.0
 
 OUTPUT_WIDTH: int = 1080
 OUTPUT_HEIGHT: int = 1920
@@ -89,6 +91,8 @@ class AppConfig:
     min_clips_count: int = MIN_CLIPS_COUNT
     max_clips_count: int = MAX_CLIPS_COUNT
     min_clip_duration: float = MIN_CLIP_DURATION
+    random_clip_min_duration: float = RANDOM_CLIP_MIN_DURATION
+    random_clip_max_duration: float = RANDOM_CLIP_MAX_DURATION
     max_clip_duration: float = MAX_CLIP_DURATION
 
     output_width: int = OUTPUT_WIDTH

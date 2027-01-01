@@ -22,6 +22,26 @@ from services.subtitles import SubtitleGenerator
 from web.server import ShortsHTTPServer
 
 
+def _suppress_windows_console_popups() -> None:
+    """Гарантирует, что ни один дочерний консольный процесс (ffmpeg/ffprobe/yt-dlp) не откроет чёрное окно."""
+    if os.name != "nt":
+        return
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if not create_no_window:
+        return
+    orig_popen_init = subprocess.Popen.__init__
+    if getattr(orig_popen_init, "_shorts_no_window_patched", False):
+        return
+
+    def _patched_init(self: subprocess.Popen, *args: object, **kwargs: object) -> None:
+        flags = int(kwargs.get("creationflags", 0) or 0)
+        kwargs["creationflags"] = flags | create_no_window
+        orig_popen_init(self, *args, **kwargs)  # type: ignore[misc]
+
+    _patched_init._shorts_no_window_patched = True  # type: ignore[attr-defined]
+    subprocess.Popen.__init__ = _patched_init  # type: ignore[method-assign]
+
+
 def _safe_print(msg: str) -> None:
     if sys.stdout is not None:
         try:
@@ -148,6 +168,7 @@ def _show_error_dialog(title: str, message: str) -> None:
 
 def main() -> None:
     """Запускает локальный сервер и (в режиме приложения) открывает нативное десктоп-окно."""
+    _suppress_windows_console_popups()
     base_config = AppConfig()
     try:
         server, config = _bind_with_fallback_port(base_config)

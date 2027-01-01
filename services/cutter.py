@@ -320,25 +320,33 @@ class ShortsCutter:
         return offsets
 
     def plan_segments(self, duration: float, clips_count: int | None = None) -> list[ClipSegment]:
-        """Рассчитывает непересекающиеся сегменты, равномерно покрывающие видео."""
+        """Рассчитывает непересекающиеся сегменты со случайной длительностью от 15 до 60 сек."""
         if duration <= 0:
             return []
 
         target_count = clips_count if clips_count is not None else self._config.target_clips_count
         target_count = max(self._config.min_clips_count, min(self._config.max_clips_count, target_count))
         min_dur = self._config.min_clip_duration
-        max_dur = self._config.max_clip_duration
+        rand_min = self._config.random_clip_min_duration
+        rand_max = min(self._config.random_clip_max_duration, self._config.max_clip_duration)
 
         if duration < min_dur:
             return [ClipSegment(index=1, start_sec=0.0, duration_sec=round(duration, 2))]
 
         clip_count = min(target_count, max(1, int(duration // min_dur)))
         slot_duration = duration / clip_count
-        clip_duration = min(slot_duration, max_dur)
 
         segments: list[ClipSegment] = []
         for idx in range(clip_count):
-            offset_in_slot = max(0.0, (slot_duration - clip_duration) / 2.0)
+            upper = min(slot_duration, rand_max)
+            lower = min(upper, rand_min)
+            if upper > lower + 0.5:
+                clip_duration = round(random.uniform(lower, upper), 1)
+            else:
+                clip_duration = upper
+
+            slack = max(0.0, slot_duration - clip_duration)
+            offset_in_slot = random.uniform(0.0, slack) if slack > 0.5 else slack / 2.0
             start_sec = idx * slot_duration + offset_in_slot
             remaining = max(0.5, duration - start_sec)
             actual_duration = min(clip_duration, remaining)
