@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +18,9 @@ from services.processor import JobAlreadyRunningError, ShortsProcessor
 
 _RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _CHUNK_SIZE = 64 * 1024
+_APP_TOKEN_HEADER = "X-App-Token"
+_APP_TOKEN_PLACEHOLDER = "__APP_SESSION_TOKEN__"
+_LOCAL_BIND_HOST = "127.0.0.1"
 
 
 class ShortsHTTPServer(ThreadingHTTPServer):
@@ -26,11 +30,28 @@ class ShortsHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, config: AppConfig, processor: ShortsProcessor) -> None:
+        if config.host != _LOCAL_BIND_HOST:
+            raise ValueError(
+                f"Local server must bind exclusively to {_LOCAL_BIND_HOST}, got {config.host!r}"
+            )
         self.config = config
         self.processor = processor
+        self.session_token: str = secrets.token_urlsafe(32)
         self.last_client_activity: float = time.monotonic()
         self.had_client_connection: bool = False
-        super().__init__((config.host, config.port), ShortsRequestHandler)
+        super().__init__((_LOCAL_BIND_HOST, config.port), ShortsRequestHandler)
+
+    @property
+    def allowed_origins(self) -> frozenset[str]:
+        port = self.server_port
+        origins = {
+            f"http://127.0.0.1:{port}",
+            f"http://localhost:{port}",
+            f"http://[::1]:{port}",
+        }
+        if port == 80:
+            origins.update({"http://127.0.0.1", "http://localhost", "http://[::1]"})
+        return frozenset(origins)
 
     def mark_client_active(self) -> None:
         self.had_client_connection = True
@@ -86,11 +107,83 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
 
         self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_route_not_found", lang=lang)})
 
-    def do_POST(self) -> None:  # noqa: N802
-        self.app_server.mark_client_active()
+    def _is_trusted_origin(self, raw_origin: str) -> bool:
+        normalized = raw_origin.strip().rstrip("/").lower()
+        return normalized in self.app_server.allowed_origins
+
+    def _reject_forbidden(self, lang: str) -> None:
+        self.close_connection = True
+        self._send_json(
+            HTTPStatus.FORBIDDEN,
+            {"error": translate("err_forbidden_origin", lang=lang)},
+            close_conn=True,
+        )
+
+    def _verify_mutating_request(self, lang: str) -> bool:
+        """Защищает все изменяющие состояние эндпоинты от CSRF и cross-origin запросов."""
+        origin = self.headers.get("Origin")
+        if origin is not None and not self._is_trusted_origin(origin):
+            self._reject_forbidden(lang)
+            return False
+
+        sec_fetch_site = self.headers.get("Sec-Fetch-Site")
+        if sec_fetch_site is not None:
+            normalized_site = sec_fetch_site.strip().lower()
+            if normalized_site == "cross-site" or normalized_site not in {"same-origin", "none"}:
+                self._reject_forbidden(lang)
+                return False
+
+        if origin is None:
+            referer = self.headers.get("Referer")
+            if referer is not None:
+                parsed_ref = urlparse(referer.strip())
+                ref_origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
+                if not self._is_trusted_origin(ref_origin):
+                    self._reject_forbidden(lang)
+                    return False
+
+        provided_token = (self.headers.get(_APP_TOKEN_HEADER) or "").strip()
+        if not provided_token or not secrets.compare_digest(
+            provided_token, self.app_server.session_token
+        ):
+            self._reject_forbidden(lang)
+            return False
+
+        return True
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         lang = self._resolve_lang(query)
+        origin = self.headers.get("Origin")
+        if origin is None or not self._is_trusted_origin(origin):
+            self._reject_forbidden(lang)
+            return
+
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.send_header("Access-Control-Allow-Origin", origin.strip().rstrip("/"))
+        self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", f"Content-Type, X-Filename, {_APP_TOKEN_HEADER}")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def do_PUT(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        lang = self._resolve_lang(query)
+        if not self._verify_mutating_request(lang):
+            return
+        self._send_json(HTTPStatus.METHOD_NOT_ALLOWED, {"error": translate("err_route_not_found", lang=lang)})
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        lang = self._resolve_lang(query)
+        if not self._verify_mutating_request(lang):
+            return
+        self.app_server.mark_client_active()
 
         if parsed.path == "/api/bgm":
             self._handle_bgm_upload(query, lang)
@@ -184,6 +277,9 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         lang = self._resolve_lang(query)
+        if not self._verify_mutating_request(lang):
+            return
+        self.app_server.mark_client_active()
         if parsed.path != "/api/bgm":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_route_not_found", lang=lang)})
             return
@@ -256,11 +352,16 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_index_missing", lang=lang)})
             return
 
-        content = index_path.read_bytes()
+        html_text = index_path.read_text(encoding="utf-8")
+        html_text = html_text.replace(_APP_TOKEN_PLACEHOLDER, self.app_server.session_token)
+        content = html_text.encode("utf-8")
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.end_headers()
         self._safe_write(content)
 
@@ -374,12 +475,15 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             return
 
-    def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+    def _send_json(self, status: HTTPStatus, payload: dict, close_conn: bool = False) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if close_conn:
+            self.send_header("Connection", "close")
         self.end_headers()
         self._safe_write(raw)
 

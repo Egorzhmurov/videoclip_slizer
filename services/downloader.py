@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
+from config import IS_FROZEN
 from i18n import DEFAULT_LANGUAGE, LocalizedRuntimeError, LocalizedValueError
 
 ProgressCallback = Callable[[float, str, dict[str, object]], None]
@@ -49,11 +50,13 @@ class VideoDownloader:
         max_height: int = 1080,
         concurrent_fragments: int = 8,
         http_chunk_size: int = 10 * 1024 * 1024,
+        ffmpeg_path: str | None = None,
     ) -> None:
         self._temp_dir = temp_dir
         self._max_height = max_height
         self._concurrent_fragments = concurrent_fragments
         self._http_chunk_size = http_chunk_size
+        self._ffmpeg_path = ffmpeg_path
 
     def _build_format_selector(self) -> str:
         h = self._max_height
@@ -131,7 +134,7 @@ class VideoDownloader:
         lang: str = DEFAULT_LANGUAGE,
     ) -> DownloadedVideo:
         output_template = str(job_dir / "source.%(ext)s")
-        ffmpeg_bin = shutil.which("ffmpeg")
+        ffmpeg_bin = self._ffmpeg_path if IS_FROZEN else (self._ffmpeg_path or shutil.which("ffmpeg"))
 
         def progress_hook(data: dict) -> None:
             if not on_progress:
@@ -204,8 +207,10 @@ class VideoDownloader:
             "mp4",
             "-o",
             output_template,
-            url,
         ]
+        if self._ffmpeg_path:
+            cmd.extend(["--ffmpeg-location", str(Path(self._ffmpeg_path).parent)])
+        cmd.append(url)
 
         process = subprocess.Popen(
             cmd,

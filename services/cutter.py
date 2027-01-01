@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import shutil
 import subprocess
 import threading
 from dataclasses import dataclass
@@ -79,16 +78,16 @@ class ShortsCutter:
 
     def __init__(self, config: AppConfig) -> None:
         self._config = config
-        self._ffmpeg = shutil.which("ffmpeg")
-        self._ffprobe = shutil.which("ffprobe")
+        self._ffmpeg = config.resolve_binary("ffmpeg")
+        self._ffprobe = config.resolve_binary("ffprobe")
         self._hw_lock = threading.Lock()
         self._hw_profile: HardwareProfile | None = None
         self._gpu_semaphore = threading.Semaphore(max(1, config.max_gpu_concurrent_jobs))
 
     def ensure_tools_available(self, lang: str = DEFAULT_LANGUAGE) -> None:
-        """Проверяет доступность ffmpeg и ffprobe в системе."""
-        self._ffmpeg = self._ffmpeg or shutil.which("ffmpeg")
-        self._ffprobe = self._ffprobe or shutil.which("ffprobe")
+        """Проверяет доступность ffmpeg и ffprobe (в бандле для frozen-сборки)."""
+        self._ffmpeg = self._ffmpeg or self._config.resolve_binary("ffmpeg")
+        self._ffprobe = self._ffprobe or self._config.resolve_binary("ffprobe")
         missing: list[str] = []
         if not self._ffmpeg:
             missing.append("ffmpeg")
@@ -107,7 +106,7 @@ class ShortsCutter:
                 self._hw_profile = HardwareProfile()
                 return self._hw_profile
 
-            self._ffmpeg = self._ffmpeg or shutil.which("ffmpeg")
+            self._ffmpeg = self._ffmpeg or self._config.resolve_binary("ffmpeg")
             if not self._ffmpeg:
                 self._hw_profile = HardwareProfile()
                 return self._hw_profile
@@ -435,6 +434,7 @@ class ShortsCutter:
             encoding="utf-8",
             errors="replace",
             check=False,
+            creationflags=_SUBPROCESS_FLAGS,
         )
         if result.returncode != 0:
             if temp_output.exists():

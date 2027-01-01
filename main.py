@@ -60,6 +60,7 @@ def create_server(config: AppConfig | None = None) -> ShortsHTTPServer:
         max_height=app_config.max_download_height,
         concurrent_fragments=app_config.download_concurrent_fragments,
         http_chunk_size=app_config.download_http_chunk_size,
+        ffmpeg_path=app_config.resolve_binary("ffmpeg"),
     )
     cutter = ShortsCutter(config=app_config)
     subtitles = SubtitleGenerator(config=app_config)
@@ -171,8 +172,9 @@ def _find_running_local_url(config: AppConfig) -> str | None:
     import urllib.request
 
     url = f"http://{config.host}:{config.port}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(f"{url}/api/status", timeout=0.6) as resp:
+        with opener.open(f"{url}/api/status", timeout=0.6) as resp:
             if resp.status == 200:
                 return url
     except Exception:  # noqa: BLE001

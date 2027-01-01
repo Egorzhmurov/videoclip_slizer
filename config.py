@@ -6,6 +6,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
 
 IS_FROZEN: bool = bool(getattr(sys, "frozen", False))
 RESOURCE_DIR: Path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -21,7 +22,7 @@ BGM_PATH: Path = BASE_DIR / "zemlya.mp3"
 MAX_BGM_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB
 ALLOWED_AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 
-HOST: str = os.environ.get("SHORTS_HOST", "127.0.0.1")
+HOST: str = "127.0.0.1"
 PORT: int = int(os.environ.get("SHORTS_PORT", "8000"))
 
 TARGET_CLIPS_COUNT: int = 15
@@ -133,6 +134,42 @@ class AppConfig:
             current_path = os.environ.get("PATH", "")
             if bin_str not in current_path.split(os.pathsep):
                 os.environ["PATH"] = f"{bin_str}{os.pathsep}{current_path}" if current_path else bin_str
+
+    def resolve_binary(self, name: str) -> str | None:
+        """Возвращает путь к ffmpeg/ffprobe.
+
+        В упакованной (frozen) сборке строго использует встроенные бинарники из бандла
+        и не откатывается незаметно к системному PATH.
+        """
+        exe_name = f"{name}.exe" if os.name == "nt" and not name.lower().endswith(".exe") else name
+        bundled_candidates = (
+            self.bundled_bin_dir / exe_name,
+            self.base_dir / "bin" / exe_name,
+            self.base_dir / exe_name,
+        )
+        for candidate in bundled_candidates:
+            if candidate.is_file():
+                return str(candidate.resolve())
+
+        if IS_FROZEN:
+            return None
+
+        env_override = os.environ.get(f"{name.upper()}_PATH", "").strip()
+        if env_override:
+            override_path = Path(env_override)
+            if override_path.is_file():
+                return str(override_path.resolve())
+
+        vendor_candidates = (
+            self.base_dir / "vendor" / "ffmpeg" / "bin" / exe_name,
+            self.base_dir / "vendor" / "ffmpeg" / exe_name,
+        )
+        for candidate in vendor_candidates:
+            if candidate.is_file():
+                return str(candidate.resolve())
+
+        found = shutil.which(name)
+        return str(Path(found).resolve()) if found else None
 
     def ensure_directories(self) -> None:
         """Создаёт рабочие директории output, temp_download и uploads, если их нет."""
