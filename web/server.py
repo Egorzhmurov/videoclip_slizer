@@ -61,6 +61,10 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, self.app_server.processor.get_status(lang=lang))
             return
 
+        if path.startswith("/api/download-all/"):
+            self._serve_zip(path, lang)
+            return
+
         if path.startswith("/clips/"):
             self._serve_clip(path, query, lang)
             return
@@ -256,6 +260,37 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
 
         is_download = query.get("download", ["0"])[0] in {"1", "true", "yes"}
         self._stream_mp4(clip_path, is_download=is_download)
+
+    def _serve_zip(self, path: str, lang: str) -> None:
+        parts = [unquote(p) for p in path.split("/") if p]
+        if len(parts) != 3 or parts[0] != "api" or parts[1] != "download-all":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_clip_not_found", lang=lang)})
+            return
+
+        job_id = parts[2]
+        result = self.app_server.processor.build_job_zip(job_id)
+        if result is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_clip_not_found", lang=lang)})
+            return
+
+        zip_path, download_name = result
+        file_size = zip_path.stat().st_size
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Length", str(file_size))
+        self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+        try:
+            with zip_path.open("rb") as zf:
+                while True:
+                    chunk = zf.read(_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
 
     def _stream_mp4(self, file_path: Path, is_download: bool) -> None:
         file_size = file_path.stat().st_size

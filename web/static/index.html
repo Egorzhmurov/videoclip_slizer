@@ -569,6 +569,42 @@
       font-size: 0.95rem;
     }
 
+    .download-all-wrap {
+      margin-top: 28px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .download-all-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      max-width: 520px;
+      height: 56px;
+      padding: 0 28px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--accent), #ff6347);
+      color: #fff;
+      text-decoration: none;
+      font-size: 1.08rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      box-shadow: 0 10px 28px rgba(255, 59, 92, 0.35);
+      transition: transform 0.12s ease, filter 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .download-all-btn:hover {
+      filter: brightness(1.07);
+      box-shadow: 0 14px 34px rgba(255, 59, 92, 0.45);
+      transform: translateY(-1px);
+    }
+
+    .download-all-btn:active {
+      transform: translateY(1px);
+    }
+
     .hidden {
       display: none !important;
     }
@@ -668,6 +704,10 @@
     </div>
 
     <main id="clipsGrid" class="clips-grid"></main>
+
+    <div id="downloadAllWrap" class="download-all-wrap hidden">
+      <a id="downloadAllBtn" class="download-all-btn" href="#" download>Завантажити все</a>
+    </div>
   </div>
 
   <script>
@@ -699,6 +739,7 @@
         clipTitle: (n) => `Шортс #${n}`,
         download: "Завантажити",
         downloadWithSize: (s) => `Завантажити (${s})`,
+        downloadAll: (count) => `Завантажити все (.zip · ${count} кліпів)`,
         sizeUnit: "МБ",
         errInvalidCount: "Вкажіть коректну кількість кліпів (мінімум 1).",
         errStartFailed: "Не вдалося запустити обробку.",
@@ -732,6 +773,7 @@
         clipTitle: (n) => `Short #${n}`,
         download: "Download",
         downloadWithSize: (s) => `Download (${s})`,
+        downloadAll: (count) => `Download all (.zip · ${count} clips)`,
         sizeUnit: "MB",
         errInvalidCount: "Please enter a valid number of clips (minimum 1).",
         errStartFailed: "Failed to start processing.",
@@ -775,6 +817,8 @@
     const hwText = document.getElementById("hwText");
     const clipsGrid = document.getElementById("clipsGrid");
     const emptyHint = document.getElementById("emptyHint");
+    const downloadAllWrap = document.getElementById("downloadAllWrap");
+    const downloadAllBtn = document.getElementById("downloadAllBtn");
     const langButtons = document.querySelectorAll(".lang-btn");
 
     let currentLang = detectInitialLang();
@@ -884,6 +928,9 @@
         }
         if (lastStatus.export_dir) {
           exportInfo.textContent = dict.exportPrefix(lastStatus.export_dir);
+        }
+        if (lastStatus.download_all_url && Array.isArray(lastStatus.clips) && lastStatus.clips.length > 0) {
+          downloadAllBtn.textContent = dict.downloadAll(lastStatus.clips.length);
         }
       } else {
         bgmText.textContent = dict.bgmChecking;
@@ -1014,6 +1061,7 @@
           clipsGrid.innerHTML = "";
         }
         emptyHint.classList.remove("hidden");
+        downloadAllWrap.classList.add("hidden");
         stopPoll();
         return;
       }
@@ -1074,6 +1122,15 @@
       }
 
       emptyHint.classList.toggle("hidden", clips.length > 0);
+
+      if (status.state === "completed" && status.download_all_url && clips.length > 0) {
+        downloadAllBtn.href = status.download_all_url;
+        downloadAllBtn.download = `shorts_${status.job_id}.zip`;
+        downloadAllBtn.textContent = dict.downloadAll(clips.length);
+        downloadAllWrap.classList.remove("hidden");
+      } else {
+        downloadAllWrap.classList.add("hidden");
+      }
 
       if (isRunning) {
         schedulePoll();

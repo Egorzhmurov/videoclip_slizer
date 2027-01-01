@@ -8,6 +8,7 @@ import re
 import shutil
 import threading
 import uuid
+import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -100,6 +101,11 @@ class JobStatus:
             "total_clips": self.total_clips,
             "completed_clips": self.completed_clips,
             "clips": [asdict(clip) for clip in self.clips],
+            "download_all_url": (
+                f"/api/download-all/{self.job_id}"
+                if self.job_id and self.state == "completed" and self.clips
+                else None
+            ),
             "error": error_text,
             "is_running": self.state in {"downloading", "cutting"},
             "lang": norm_lang,
@@ -326,6 +332,37 @@ class ShortsProcessor:
         if not candidate.is_file():
             return None
         return candidate
+
+    def build_job_zip(self, job_id: str) -> tuple[Path, str] | None:
+        """Мгновенно собирает ZIP-архив (ZIP_STORED) со всеми готовыми клипами задания."""
+        if not job_id or "/" in job_id or "\\" in job_id or ".." in job_id:
+            return None
+
+        base_resolved = self._config.output_dir.resolve()
+        job_dir = (base_resolved / job_id).resolve()
+        try:
+            job_dir.relative_to(base_resolved)
+        except ValueError:
+            return None
+
+        if not job_dir.is_dir():
+            return None
+
+        mp4_files = sorted(p for p in job_dir.glob("short_*.mp4") if p.is_file())
+        if not mp4_files:
+            return None
+
+        zip_path = job_dir / f"shorts_{job_id}.zip"
+        # Пересобираем только если архива нет или появились более свежие клипы
+        latest_mp4_mtime = max(p.stat().st_mtime for p in mp4_files)
+        if not zip_path.is_file() or zip_path.stat().st_mtime < latest_mp4_mtime:
+            tmp_zip = job_dir / f".tmp_shorts_{job_id}.zip"
+            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+                for clip_file in mp4_files:
+                    zf.write(clip_file, arcname=clip_file.name)
+            os.replace(tmp_zip, zip_path)
+
+        return zip_path, f"shorts_{job_id}.zip"
 
     def _run_pipeline(
         self,
