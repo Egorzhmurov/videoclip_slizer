@@ -48,6 +48,7 @@ MAX_GPU_CONCURRENT_JOBS: int = int(os.environ.get("SHORTS_GPU_WORKERS", "4"))
 
 BGM_VOLUME: float = 0.12
 ORIGINAL_AUDIO_VOLUME: float = 1.0
+RANDOM_BGM_START: bool = True
 
 ENABLE_SUBTITLES_DEFAULT: bool = True
 SUBTITLE_FONT: str = "Arial"
@@ -103,6 +104,7 @@ class AppConfig:
 
     bgm_volume: float = BGM_VOLUME
     original_audio_volume: float = ORIGINAL_AUDIO_VOLUME
+    random_bgm_start: bool = RANDOM_BGM_START
 
     enable_subtitles_default: bool = ENABLE_SUBTITLES_DEFAULT
     subtitle_font: str = SUBTITLE_FONT

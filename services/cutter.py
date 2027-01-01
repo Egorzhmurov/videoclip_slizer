@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import shutil
 import subprocess
 import threading
@@ -247,6 +248,62 @@ class ShortsCutter:
             pix_fmt=str(video_stream.get("pix_fmt") or "").lower(),
         )
 
+    def probe_audio_duration(self, audio_path: Path) -> float | None:
+        """Возвращает длительность аудиофайла в секундах через ffprobe (или None при ошибке)."""
+        self.ensure_tools_available()
+        assert self._ffprobe is not None
+        if not audio_path.is_file():
+            return None
+        cmd = [
+            self._ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(audio_path),
+        ]
+        try:
+            res = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=8,
+                check=False,
+            )
+            if res.returncode != 0:
+                return None
+            dur = float(res.stdout.strip())
+            return dur if dur > 0 else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return None
+
+    @staticmethod
+    def plan_bgm_offsets(clip_count: int, audio_duration: float | None) -> list[float]:
+        """Генерирует разные непересекающиеся случайные точки старта по всей длине трека."""
+        if clip_count <= 0:
+            return []
+        if not audio_duration or audio_duration <= 2.0:
+            return [0.0] * clip_count
+
+        # Делим трек на clip_count зон и берём случайный сдвиг в каждой, затем перемешиваем —
+        # так ни один клип не начнётся с одного и того же места трека.
+        usable_dur = max(1.0, audio_duration - 1.0)
+        zone = usable_dur / clip_count
+        offsets: list[float] = []
+        for idx in range(clip_count):
+            low = idx * zone
+            high = min(usable_dur, (idx + 1) * zone)
+            # Первую зону слегка сдвигаем от 0:00, чтобы трек не начинался однообразно с нуля
+            if idx == 0 and usable_dur > 10.0:
+                low = min(high * 0.5, 3.0)
+            offsets.append(round(random.uniform(low, max(low, high)), 2))
+        random.shuffle(offsets)
+        return offsets
+
     def plan_segments(self, duration: float, clips_count: int | None = None) -> list[ClipSegment]:
         """Рассчитывает непересекающиеся сегменты, равномерно покрывающие видео."""
         if duration <= 0:
@@ -292,6 +349,7 @@ class ShortsCutter:
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
         crop_plan: CropPlan | None = None,
+        bgm_start_sec: float = 0.0,
     ) -> Path:
         """Нарезает один вертикальный клип (9:16), используя GPU при наличии с безопасным фолбэком на CPU."""
         self.ensure_tools_available(lang=lang)
@@ -303,6 +361,7 @@ class ShortsCutter:
         use_bgm = bgm_path is not None and bgm_path.is_file() and effective_bgm_vol > 0.0
         effective_bgm = bgm_path if use_bgm else None
         effective_sub = subtitle_path if (subtitle_path is not None and subtitle_path.is_file()) else None
+        safe_bgm_start = max(0.0, bgm_start_sec)
 
         hw = self.detect_hardware() if prefer_gpu else HardwareProfile()
         if prefer_gpu and hw.gpu_backend is not None:
@@ -317,6 +376,7 @@ class ShortsCutter:
                 subtitle_path=effective_sub,
                 bgm_volume=effective_bgm_vol,
                 crop_plan=crop_plan,
+                bgm_start_sec=safe_bgm_start,
             )
             with self._gpu_semaphore:
                 gpu_result = subprocess.run(
@@ -342,6 +402,7 @@ class ShortsCutter:
             subtitle_path=effective_sub,
             bgm_volume=effective_bgm_vol,
             crop_plan=crop_plan,
+            bgm_start_sec=safe_bgm_start,
         )
         result = subprocess.run(
             cpu_cmd,
@@ -438,6 +499,7 @@ class ShortsCutter:
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
         crop_plan: CropPlan | None = None,
+        bgm_start_sec: float = 0.0,
     ) -> list[str]:
         assert self._ffmpeg is not None
         width = self._config.output_width
@@ -492,10 +554,10 @@ class ShortsCutter:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
 
         if cuvid_decoder and cuvid_crop:
-            self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path, bgm_volume)
+            self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path, bgm_volume, bgm_start_sec)
         else:
             video_filter = self._build_software_video_filter(subtitle_path, crop_plan=crop_plan)
-            self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume)
+            self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume, bgm_start_sec)
 
         if hw.gpu_backend == "nvenc":
             cmd.extend(
@@ -555,6 +617,7 @@ class ShortsCutter:
         subtitle_path: Path | None = None,
         bgm_volume: float | None = None,
         crop_plan: CropPlan | None = None,
+        bgm_start_sec: float = 0.0,
     ) -> list[str]:
         assert self._ffmpeg is not None
         video_filter = self._build_software_video_filter(subtitle_path, crop_plan=crop_plan)
@@ -574,7 +637,7 @@ class ShortsCutter:
         if bgm_path is not None:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
 
-        self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume)
+        self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume, bgm_start_sec)
 
         cmd.extend(
             [
@@ -604,6 +667,12 @@ class ShortsCutter:
         cmd.append(str(output_path))
         return cmd
 
+    @staticmethod
+    def _build_bgm_filter_chain(bgm_vol: float, bgm_start_sec: float, out_label: str) -> str:
+        if bgm_start_sec > 0.05:
+            return f"[1:a]atrim=start={bgm_start_sec:.3f},asetpts=PTS-STARTPTS,volume={bgm_vol:.2f}[{out_label}]"
+        return f"[1:a]volume={bgm_vol:.2f}[{out_label}]"
+
     def _append_audio_mapping_zerocopy(
         self,
         cmd: list[str],
@@ -611,18 +680,21 @@ class ShortsCutter:
         has_audio: bool,
         bgm_path: Path | None,
         bgm_volume: float | None = None,
+        bgm_start_sec: float = 0.0,
     ) -> None:
         bgm_vol = self._config.bgm_volume if bgm_volume is None else bgm_volume
         if has_audio and bgm_path is not None:
             orig_vol = self._config.original_audio_volume
+            bgm_chain = self._build_bgm_filter_chain(bgm_vol, bgm_start_sec, "bgm")
             filter_complex = (
                 f"[0:a]volume={orig_vol:.2f}[orig];"
-                f"[1:a]volume={bgm_vol:.2f}[bgm];"
+                f"{bgm_chain};"
                 "[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
             )
             cmd.extend(["-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[aout]"])
         elif not has_audio and bgm_path is not None:
-            cmd.extend(["-filter_complex", f"[1:a]volume={bgm_vol:.2f}[aout]", "-map", "0:v:0", "-map", "[aout]"])
+            bgm_chain = self._build_bgm_filter_chain(bgm_vol, bgm_start_sec, "aout")
+            cmd.extend(["-filter_complex", bgm_chain, "-map", "0:v:0", "-map", "[aout]"])
         elif has_audio:
             cmd.extend(["-map", "0:v:0", "-map", "0:a:0"])
         else:
@@ -637,19 +709,22 @@ class ShortsCutter:
         has_audio: bool,
         bgm_path: Path | None,
         bgm_volume: float | None = None,
+        bgm_start_sec: float = 0.0,
     ) -> None:
         bgm_vol = self._config.bgm_volume if bgm_volume is None else bgm_volume
         if has_audio and bgm_path is not None:
             orig_vol = self._config.original_audio_volume
+            bgm_chain = self._build_bgm_filter_chain(bgm_vol, bgm_start_sec, "bgm")
             filter_complex = (
                 f"[0:v]{video_filter}[vout];"
                 f"[0:a]volume={orig_vol:.2f}[orig];"
-                f"[1:a]volume={bgm_vol:.2f}[bgm];"
+                f"{bgm_chain};"
                 "[orig][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
             )
             cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]"])
         elif not has_audio and bgm_path is not None:
-            filter_complex = f"[0:v]{video_filter}[vout];[1:a]volume={bgm_vol:.2f}[aout]"
+            bgm_chain = self._build_bgm_filter_chain(bgm_vol, bgm_start_sec, "aout")
+            filter_complex = f"[0:v]{video_filter}[vout];{bgm_chain}"
             cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]"])
         elif has_audio:
             cmd.extend(["-vf", video_filter, "-map", "0:v:0", "-map", "0:a:0"])

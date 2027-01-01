@@ -39,6 +39,7 @@ class ClipItem:
     start_sec: float
     duration_sec: float
     size_bytes: int
+    bgm_start_sec: float = 0.0
 
 
 @dataclass
@@ -399,6 +400,11 @@ class ShortsProcessor:
                 self._status.message_params = {"total": len(segments)}
 
             total_segments = len(segments)
+            bgm_offsets = [0.0] * total_segments
+            if bgm_path is not None and effective_bgm_vol > 0.0 and self._config.random_bgm_start:
+                bgm_dur = self._cutter.probe_audio_duration(bgm_path)
+                bgm_offsets = self._cutter.plan_bgm_offsets(total_segments, bgm_dur)
+
             hw = self._cutter.detect_hardware()
             use_hybrid = (
                 hw.gpu_backend is not None
@@ -445,6 +451,7 @@ class ShortsProcessor:
                 prefer_gpu = hw.gpu_backend is not None and (
                     not use_hybrid or (segment.index % 2 == 1)
                 )
+                bgm_offset = bgm_offsets[segment.index - 1] if segment.index - 1 < len(bgm_offsets) else 0.0
                 self._cutter.cut_clip(
                     source_path=downloaded.file_path,
                     segment=segment,
@@ -457,6 +464,7 @@ class ShortsProcessor:
                     subtitle_path=clip_ass_path,
                     bgm_volume=effective_bgm_vol,
                     crop_plan=crop_plan,
+                    bgm_start_sec=bgm_offset,
                 )
 
                 # Автоматически сохраняем готовый клип в Downloads/Video/<папка_ролика>/
@@ -473,6 +481,7 @@ class ShortsProcessor:
                     start_sec=segment.start_sec,
                     duration_sec=segment.duration_sec,
                     size_bytes=clip_path.stat().st_size,
+                    bgm_start_sec=bgm_offset,
                 )
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
