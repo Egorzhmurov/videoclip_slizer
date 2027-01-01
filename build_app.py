@@ -48,7 +48,7 @@ def build(onefile: bool = False, bundle_ffmpeg: bool = True, make_zip: bool = Tr
         "--name",
         APP_NAME,
         "--onefile" if onefile else "--onedir",
-        "--console",
+        "--windowed",
         "--add-data",
         f"{index_html}{sep}web/static",
         "--add-data",

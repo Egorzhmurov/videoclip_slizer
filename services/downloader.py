@@ -25,6 +25,7 @@ ALLOWED_YOUTUBE_HOSTS = {
 }
 
 _PERCENT_RE = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%")
+_SUBPROCESS_FLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @dataclass(frozen=True)
@@ -213,6 +214,7 @@ class VideoDownloader:
             text=True,
             encoding="utf-8",
             errors="replace",
+            creationflags=_SUBPROCESS_FLAGS,
         )
 
         output_lines: list[str] = []
@@ -337,6 +339,7 @@ class VideoDownloader:
                     capture_output=True,
                     timeout=30,
                     check=False,
+                    creationflags=_SUBPROCESS_FLAGS,
                 )
             except (OSError, subprocess.SubprocessError):
                 continue

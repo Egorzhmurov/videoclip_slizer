@@ -2,7 +2,7 @@
 ; Builds dist\YouTubeShorts-Setup.exe (Next -> Next -> Install -> Desktop Shortcut)
 
 #define MyAppName "YouTube Shorts"
-#define MyAppVersion "1.0.2"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "videoclip_slizer"
 #define MyAppExeName "YouTubeShorts.exe"
 
@@ -19,7 +19,8 @@ OutputDir=dist
 OutputBaseFilename=YouTubeShorts-Setup
 SetupIconFile=assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=lzma2/fast
+Compression=lzma2/max
+LZMAUseSeparateProcess=yes
 SolidCompression=yes
 WizardStyle=modern
 

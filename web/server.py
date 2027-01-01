@@ -207,8 +207,10 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, status)
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        """Лаконичный вывод логов запросов в консоль."""
-        print(f"[HTTP] {self.address_string()} - {format % args}")
+        """Лаконичный вывод логов запросов в консоль (безопасно для --windowed режима)."""
+        import sys
+        if sys.stdout is not None:
+            print(f"[HTTP] {self.address_string()} - {format % args}")
 
     def _read_json_body(self, lang: str) -> dict:
         raw_length = self.headers.get("Content-Length")

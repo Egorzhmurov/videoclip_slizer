@@ -27,6 +27,7 @@ _CUVID_SAFE_PIX_FMTS: set[str] = {
     "yuvj420p",
     "nv12",
 }
+_SUBPROCESS_FLAGS: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @dataclass(frozen=True)
@@ -165,6 +166,7 @@ class ShortsCutter:
                 errors="replace",
                 timeout=5,
                 check=False,
+                creationflags=_SUBPROCESS_FLAGS,
             )
             return res.stdout or ""
         except (OSError, subprocess.SubprocessError):
@@ -193,6 +195,7 @@ class ShortsCutter:
                 capture_output=True,
                 timeout=8,
                 check=False,
+                creationflags=_SUBPROCESS_FLAGS,
             )
             return res.returncode == 0
         except (OSError, subprocess.SubprocessError):
@@ -220,6 +223,7 @@ class ShortsCutter:
             encoding="utf-8",
             errors="replace",
             check=False,
+            creationflags=_SUBPROCESS_FLAGS,
         )
         if result.returncode != 0:
             raise LocalizedRuntimeError(
@@ -283,6 +287,7 @@ class ShortsCutter:
                 errors="replace",
                 timeout=8,
                 check=False,
+                creationflags=_SUBPROCESS_FLAGS,
             )
             if res.returncode != 0:
                 return None
@@ -396,6 +401,7 @@ class ShortsCutter:
                     encoding="utf-8",
                     errors="replace",
                     check=False,
+                    creationflags=_SUBPROCESS_FLAGS,
                 )
             if gpu_result.returncode == 0 and temp_output.is_file() and temp_output.stat().st_size > 0:
                 os.replace(temp_output, output_path)
@@ -575,13 +581,21 @@ class ShortsCutter:
                     "-c:v",
                     "h264_nvenc",
                     "-preset",
-                    "p1",
+                    "p4",
+                    "-tune",
+                    "hq",
                     "-rc",
                     "vbr",
                     "-cq",
                     str(self._config.video_crf),
                     "-b:v",
                     "0",
+                    "-spatial-aq",
+                    "1",
+                    "-temporal-aq",
+                    "1",
+                    "-bf",
+                    "3",
                 ]
             )
         elif hw.gpu_backend == "videotoolbox":
@@ -590,7 +604,7 @@ class ShortsCutter:
                     "-c:v",
                     "h264_videotoolbox",
                     "-q:v",
-                    "65",
+                    "58",
                     "-realtime",
                     "true",
                 ]
@@ -601,7 +615,7 @@ class ShortsCutter:
                     "-c:v",
                     "h264_amf",
                     "-quality",
-                    "speed",
+                    "balanced",
                     "-rc",
                     "cqp",
                     "-qp_i",
@@ -616,7 +630,7 @@ class ShortsCutter:
                     "-c:v",
                     "h264_qsv",
                     "-preset",
-                    "veryfast",
+                    "faster",
                     "-global_quality",
                     str(self._config.video_crf),
                 ]
@@ -668,6 +682,8 @@ class ShortsCutter:
                 self._config.video_codec,
                 "-preset",
                 self._config.video_preset,
+                "-profile:v",
+                "high",
                 "-crf",
                 str(self._config.video_crf),
                 "-movflags",

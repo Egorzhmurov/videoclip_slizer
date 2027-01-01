@@ -1,12 +1,17 @@
-"""Точка входа локального веб-сервиса YouTube → Шортсы (поддержка исходников и .exe/.app)."""
+"""Точка входа локального приложения YouTube → Шортсы (веб-сервер + нативное десктоп-окно)."""
 
 from __future__ import annotations
 
 import os
+import platform
+import shutil
+import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from dataclasses import replace
+from pathlib import Path
 
 from config import IS_FROZEN, AppConfig
 from services.cutter import ShortsCutter
@@ -15,6 +20,14 @@ from services.face_tracker import FaceTracker
 from services.processor import ShortsProcessor
 from services.subtitles import SubtitleGenerator
 from web.server import ShortsHTTPServer
+
+
+def _safe_print(msg: str) -> None:
+    if sys.stdout is not None:
+        try:
+            print(msg, flush=True)
+        except OSError:
+            pass
 
 
 def create_server(config: AppConfig | None = None) -> ShortsHTTPServer:
@@ -55,18 +68,91 @@ def _bind_with_fallback_port(config: AppConfig) -> tuple[ShortsHTTPServer, AppCo
     raise last_err
 
 
+def _find_chromium_app_binary() -> Path | None:
+    """Ищет встроенный Microsoft Edge или Google Chrome/Brave для запуска чистого окна приложения (--app)."""
+    if os.name == "nt":
+        program_files = [
+            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")),
+            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")),
+            Path(os.environ.get("LOCALAPPDATA", "")),
+        ]
+        rel_candidates = [
+            Path("Microsoft/Edge/Application/msedge.exe"),
+            Path("Google/Chrome/Application/chrome.exe"),
+            Path("BraveSoftware/Brave-Browser/Application/brave.exe"),
+        ]
+        for root in program_files:
+            if not str(root):
+                continue
+            for rel in rel_candidates:
+                candidate = root / rel
+                if candidate.is_file():
+                    return candidate
+        for name in ("msedge.exe", "chrome.exe", "brave.exe"):
+            found = shutil.which(name)
+            if found:
+                return Path(found)
+        return None
+
+    if platform.system() == "Darwin":
+        mac_candidates = [
+            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+        ]
+        for candidate in mac_candidates:
+            if candidate.is_file():
+                return candidate
+        return None
+
+    for name in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return None
+
+
+def _launch_desktop_app_window(url: str, config: AppConfig) -> subprocess.Popen | None:
+    """Открывает отдельное чистое окно приложения (без вкладок и адресной строки)."""
+    browser_bin = _find_chromium_app_binary()
+    if browser_bin is None:
+        return None
+
+    profile_dir = config.base_dir / "app_profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        str(browser_bin),
+        f"--app={url}",
+        f"--user-data-dir={profile_dir}",
+        "--window-size=1220,860",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+    ]
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        return subprocess.Popen(cmd, creationflags=flags)
+    except OSError:
+        return None
+
+
+def _show_error_dialog(title: str, message: str) -> None:
+    _safe_print(f"{title}: {message}")
+    if os.name == "nt" and IS_FROZEN:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, message, title, 0x10)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def main() -> None:
-    """Запускает локальный веб-сервер и при запуске из .exe/.app автоматически открывает браузер."""
+    """Запускает локальный сервер и (в режиме приложения) открывает нативное десктоп-окно."""
     base_config = AppConfig()
     try:
         server, config = _bind_with_fallback_port(base_config)
     except Exception as exc:  # noqa: BLE001
-        print(f"Failed to start server: {exc}")
-        if IS_FROZEN:
-            try:
-                input("Press Enter to close...")
-            except EOFError:
-                pass
+        _show_error_dialog("YouTube Shorts — Error", f"Failed to start local server:\n{exc}")
         sys.exit(1)
 
     url = f"http://{config.host}:{config.port}"
@@ -83,38 +169,66 @@ def main() -> None:
         else hw_profile.label
     )
 
-    print("=" * 64)
-    print(f"YouTube -> Shorts server started! (default clips: {config.target_clips_count})")
-    print(f"Open in browser: {url}")
-    print(f"Acceleration:    {hw_mode}")
-    print(f"Face tracking:   {'OpenCV YuNet' if server.processor._face_tracker.is_available() else 'Center crop'}")  # noqa: SLF001
-    print(f"Auto export dir: {config.export_downloads_dir}")
-    print(f"Background BGM:  {bgm_state}")
-    print("Close this window or press Ctrl+C to stop")
-    print("=" * 64)
+    _safe_print("=" * 64)
+    _safe_print(f"YouTube -> Shorts server started! (default clips: {config.target_clips_count})")
+    _safe_print(f"Open in browser: {url}")
+    _safe_print(f"Acceleration:    {hw_mode}")
+    _safe_print(f"Face tracking:   {'OpenCV YuNet' if server.processor._face_tracker.is_available() else 'Center crop'}")  # noqa: SLF001
+    _safe_print(f"Auto export dir: {config.export_downloads_dir}")
+    _safe_print(f"Background BGM:  {bgm_state}")
+    _safe_print("=" * 64)
 
     open_browser_env = os.environ.get("SHORTS_OPEN_BROWSER")
-    should_open_browser = (
+    should_open_ui = (
         open_browser_env.lower() in {"1", "true", "yes"}
         if open_browser_env is not None
         else IS_FROZEN
     )
-    if should_open_browser:
-        def _open_url() -> None:
-            try:
-                if os.name == "nt":
-                    os.startfile(url)  # type: ignore[attr-defined]
-                else:
-                    webbrowser.open(url)
-            except Exception:  # noqa: BLE001
-                webbrowser.open(url)
 
-        threading.Timer(0.6, _open_url).start()
+    if should_open_ui:
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        time.sleep(0.35)
+
+        launch_t0 = time.monotonic()
+        app_proc = _launch_desktop_app_window(url, config)
+        if app_proc is not None:
+            try:
+                app_proc.wait()
+                # Если браузер мгновенно передал окно фоновому процессу (Startup Boost),
+                # оставляем сервер работать, чтобы окно не потеряло связь.
+                if time.monotonic() - launch_t0 < 2.0:
+                    while server_thread.is_alive():
+                        time.sleep(0.5)
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.shutdown()
+                server.server_close()
+            return
+
+        # Фолбэк на системный браузер, если ни Edge, ни Chrome не найдены
+        try:
+            if os.name == "nt":
+                os.startfile(url)  # type: ignore[attr-defined]
+            else:
+                webbrowser.open(url)
+        except Exception:  # noqa: BLE001
+            webbrowser.open(url)
+        try:
+            while server_thread.is_alive():
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            server.shutdown()
+            server.server_close()
+        return
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nStopping server...")
+        _safe_print("\nStopping server...")
     finally:
         server.server_close()
 
