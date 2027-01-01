@@ -775,6 +775,7 @@
 
     let currentLang = detectInitialLang();
     let currentJobId = null;
+    let activeSessionJobId = null;
     let lastStatus = null;
     const renderedClipKeys = new Set();
     let pollTimer = null;
@@ -971,6 +972,15 @@
       }
 
       const isRunning = Boolean(status.is_running);
+      if (isRunning && status.job_id) {
+        activeSessionJobId = status.job_id;
+      }
+
+      // После обновления страницы не показываем старые уже завершённые клипы — открываем чистый интерфейс
+      const showJobResults = Boolean(
+        status.job_id && (isRunning || status.job_id === activeSessionJobId)
+      );
+
       urlInput.disabled = isRunning;
       clipsCountInput.disabled = isRunning;
       subtitlesCheckbox.disabled = isRunning;
@@ -984,6 +994,22 @@
       if (status.max_clips_count) clipsCountInput.max = String(status.max_clips_count);
 
       statusBox.classList.remove("error", "completed");
+
+      if (!showJobResults) {
+        statusMessage.textContent = dict.idleStatus;
+        videoTitle.classList.add("hidden");
+        statusCounter.textContent = "";
+        progressBar.style.width = "0%";
+        if (currentJobId !== null || clipsGrid.children.length > 0) {
+          currentJobId = null;
+          renderedClipKeys.clear();
+          clipsGrid.innerHTML = "";
+        }
+        emptyHint.classList.remove("hidden");
+        stopPoll();
+        return;
+      }
+
       if (status.state === "error") {
         statusBox.classList.add("error");
       } else if (status.state === "completed") {
@@ -1211,6 +1237,9 @@
           sliceBtn.classList.remove("loading");
           sliceBtnText.textContent = dict.btnSlice;
           return;
+        }
+        if (data.job_id) {
+          activeSessionJobId = data.job_id;
         }
         applyStatus(data);
       } catch (err) {
