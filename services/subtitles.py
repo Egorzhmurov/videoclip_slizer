@@ -159,9 +159,18 @@ class SubtitleGenerator:
             if not payload_lines:
                 continue
 
-            # В автосубтитрах YouTube строка с пословными тегами <HH:MM:SS.mmm> — это новая активная строка
+            # В автосубтитрах YouTube строка с пословными тегами <HH:MM:SS.mmm> — это новая активная строка.
+            # Если в блоке нет пословных тегов (например, короткая реплика из 1-2 слов), берём очищенный текст.
             tagged_lines = [ln for ln in payload_lines if _INLINE_TIME_RE.search(ln)]
             if not tagged_lines:
+                fallback_text = self._clean_text(" ".join(payload_lines))
+                if fallback_text:
+                    split_words = fallback_text.split()
+                    step = max(0.1, (cue_end - cue_start) / max(1, len(split_words)))
+                    for w_idx, token_word in enumerate(split_words):
+                        ws = cue_start + w_idx * step
+                        we = min(cue_end, ws + step)
+                        words.append((token_word, ws, max(ws + 0.12, we)))
                 continue
 
             for line in tagged_lines:
