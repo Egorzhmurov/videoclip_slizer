@@ -1,0 +1,223 @@
+"""Локальный HTTP-сервер на базе http.server.ThreadingHTTPServer."""
+
+from __future__ import annotations
+
+import json
+import re
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import cast
+from urllib.parse import parse_qs, unquote, urlparse
+
+from config import AppConfig
+from services.processor import JobAlreadyRunningError, ShortsProcessor
+
+_RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
+_CHUNK_SIZE = 64 * 1024
+
+
+class ShortsHTTPServer(ThreadingHTTPServer):
+    """Многопоточный HTTP-сервер с внедрёнными зависимостями приложения."""
+
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, config: AppConfig, processor: ShortsProcessor) -> None:
+        self.config = config
+        self.processor = processor
+        super().__init__((config.host, config.port), ShortsRequestHandler)
+
+
+class ShortsRequestHandler(BaseHTTPRequestHandler):
+    """Обработчик HTML-страницы, JSON API и потоковой отдачи MP4-клипов."""
+
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def app_server(self) -> ShortsHTTPServer:
+        return cast(ShortsHTTPServer, self.server)
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path in {"/", "/index.html"}:
+            self._serve_index()
+            return
+
+        if path == "/api/status":
+            self._send_json(HTTPStatus.OK, self.app_server.processor.get_status())
+            return
+
+        if path.startswith("/clips/"):
+            self._serve_clip(path, parse_qs(parsed.query))
+            return
+
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "Маршрут не найден."})
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        if parsed.path != "/api/process":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Маршрут не найден."})
+            return
+
+        try:
+            body = self._read_json_body()
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        url = body.get("url")
+        if not isinstance(url, str):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Поле 'url' обязательно и должно быть строкой."})
+            return
+
+        try:
+            status = self.app_server.processor.start_job(url)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except JobAlreadyRunningError as exc:
+            self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+            return
+        except RuntimeError as exc:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+
+        self._send_json(HTTPStatus.ACCEPTED, status)
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        """Лаконичный вывод логов запросов в консоль."""
+        print(f"[HTTP] {self.address_string()} - {format % args}")
+
+    def _read_json_body(self) -> dict:
+        raw_length = self.headers.get("Content-Length")
+        if not raw_length:
+            raise ValueError("Пустое тело запроса.")
+        try:
+            length = int(raw_length)
+        except ValueError as exc:
+            raise ValueError("Некорректный заголовок Content-Length.") from exc
+
+        if length <= 0 or length > 1024 * 1024:
+            raise ValueError("Недопустимый размер тела запроса.")
+
+        raw_bytes = self.rfile.read(length)
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Ожидался валидный JSON.") from exc
+
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON-тело должно быть объектом.")
+        return parsed
+
+    def _serve_index(self) -> None:
+        index_path = self.app_server.config.web_static_dir / "index.html"
+        if not index_path.is_file():
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Файл index.html не найден."})
+            return
+
+        content = index_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self._safe_write(content)
+
+    def _serve_clip(self, path: str, query: dict[str, list[str]]) -> None:
+        parts = [unquote(p) for p in path.split("/") if p]
+        if len(parts) != 3 or parts[0] != "clips":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Клип не найден."})
+            return
+
+        _, job_id, filename = parts
+        clip_path = self.app_server.processor.resolve_clip_path(job_id, filename)
+        if clip_path is None:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "Клип не найден."})
+            return
+
+        is_download = query.get("download", ["0"])[0] in {"1", "true", "yes"}
+        self._stream_mp4(clip_path, is_download=is_download)
+
+    def _stream_mp4(self, file_path: Path, is_download: bool) -> None:
+        file_size = file_path.stat().st_size
+        range_header = self.headers.get("Range")
+        start = 0
+        end = file_size - 1
+        status = HTTPStatus.OK
+
+        if range_header and file_size > 0:
+            match = _RANGE_RE.match(range_header.strip())
+            if not match:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{file_size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+            raw_start, raw_end = match.groups()
+            if raw_start == "" and raw_end == "":
+                start, end = 0, file_size - 1
+            elif raw_start == "":
+                suffix_len = int(raw_end)
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            else:
+                start = int(raw_start)
+                end = int(raw_end) if raw_end else file_size - 1
+
+            if start >= file_size or start > end:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{file_size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+            end = min(end, file_size - 1)
+            status = HTTPStatus.PARTIAL_CONTENT
+
+        content_length = max(0, end - start + 1) if file_size > 0 else 0
+        self.send_response(status)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(content_length))
+        if status == HTTPStatus.PARTIAL_CONTENT:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        if is_download:
+            self.send_header("Content-Disposition", f'attachment; filename="{file_path.name}"')
+        self.end_headers()
+
+        if content_length == 0:
+            return
+
+        try:
+            with file_path.open("rb") as video_file:
+                video_file.seek(start)
+                remaining = content_length
+                while remaining > 0:
+                    chunk = video_file.read(min(_CHUNK_SIZE, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Браузер закрыл соединение при перемотке — это нормальное поведение
+            return
+
+    def _send_json(self, status: HTTPStatus, payload: dict) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self._safe_write(raw)
+
+    def _safe_write(self, data: bytes) -> None:
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return

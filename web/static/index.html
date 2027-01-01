@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube → 15 шортсов</title>
+  <style>
+    :root {
+      --bg: #0e1015;
+      --surface: #171a22;
+      --surface-hover: #1e222d;
+      --border: #2a3040;
+      --text: #f3f5f9;
+      --muted: #98a2b3;
+      --accent: #ff3b5c;
+      --accent-hover: #ff1f46;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+      --radius: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top, #181c28 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 32px 20px 64px;
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    header {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+
+    h1 {
+      font-size: clamp(1.75rem, 3vw, 2.35rem);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.98rem;
+      margin-bottom: 14px;
+    }
+
+    .bgm-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+
+    .bgm-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+
+    .bgm-badge.active {
+      color: #d1fae5;
+      border-color: rgba(34, 197, 94, 0.45);
+      background: rgba(34, 197, 94, 0.12);
+    }
+
+    .bgm-badge.active .bgm-dot {
+      background: var(--success);
+    }
+
+    .control-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      margin-bottom: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+    }
+
+    .input-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .url-input {
+      flex: 1 1 320px;
+      height: 48px;
+      padding: 0 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f1219;
+      color: var(--text);
+      font-size: 1rem;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .url-input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(255, 59, 92, 0.2);
+    }
+
+    .url-input:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .submit-btn {
+      height: 48px;
+      padding: 0 26px;
+      border: none;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background 0.2s, transform 0.1s, opacity 0.2s;
+      min-width: 150px;
+    }
+
+    .submit-btn:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .submit-btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .submit-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      display: none;
+    }
+
+    .submit-btn.loading .spinner {
+      display: inline-block;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .status-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      margin-bottom: 28px;
+    }
+
+    .status-box.error {
+      border-color: rgba(239, 68, 68, 0.55);
+      background: rgba(239, 68, 68, 0.08);
+    }
+
+    .status-box.completed {
+      border-color: rgba(34, 197, 94, 0.45);
+    }
+
+    .status-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .status-message {
+      font-size: 0.98rem;
+      font-weight: 500;
+    }
+
+    .status-counter {
+      font-size: 0.9rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .video-title {
+      font-size: 0.88rem;
+      color: var(--muted);
+      margin-bottom: 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: #0f1219;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), #ff7a59);
+      border-radius: 999px;
+      transition: width 0.35s ease;
+    }
+
+    .status-box.completed .progress-bar {
+      background: var(--success);
+    }
+
+    .status-box.error .progress-bar {
+      background: var(--error);
+    }
+
+    .clips-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 18px;
+    }
+
+    .clip-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      animation: fadeInUp 0.3s ease;
+    }
+
+    @keyframes fadeInUp {
+      from {
+        opacity: 0;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .clip-video-wrap {
+      background: #000;
+      aspect-ratio: 9 / 16;
+      width: 100%;
+      position: relative;
+    }
+
+    .clip-video-wrap video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .clip-footer {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .clip-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.85rem;
+    }
+
+    .clip-title {
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .clip-time {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.8rem;
+    }
+
+    .download-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 9px;
+      background: var(--surface-hover);
+      border: 1px solid var(--border);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.88rem;
+      font-weight: 500;
+      transition: background 0.2s, border-color 0.2s;
+    }
+
+    .download-btn:hover {
+      background: #272d3c;
+      border-color: #3f4860;
+    }
+
+    .empty-hint {
+      text-align: center;
+      color: var(--muted);
+      padding: 40px 16px;
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      font-size: 0.95rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>YouTube → 15 шортсов</h1>
+      <p class="subtitle">Вертикальная нарезка 9:16 с предпросмотром и скачиванием по мере готовности</p>
+      <div id="bgmBadge" class="bgm-badge">
+        <span class="bgm-dot"></span>
+        <span id="bgmText">Проверка фонового трека zemlya.mp3...</span>
+      </div>
+    </header>
+
+    <section class="control-panel">
+      <form id="sliceForm" class="input-row">
+        <input
+          id="urlInput"
+          class="url-input"
+          type="url"
+          placeholder="Вставьте ссылку на YouTube (например, https://www.youtube.com/watch?v=...)"
+          autocomplete="off"
+          required
+        />
+        <button id="sliceBtn" class="submit-btn" type="submit">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="sliceBtnText">Нарезать</span>
+        </button>
+      </form>
+    </section>
+
+    <section id="statusBox" class="status-box">
+      <div class="status-top">
+        <div id="statusMessage" class="status-message">Вставьте ссылку на YouTube и нажмите «Нарезать».</div>
+        <div id="statusCounter" class="status-counter"></div>
+      </div>
+      <div id="videoTitle" class="video-title hidden"></div>
+      <div class="progress-track">
+        <div id="progressBar" class="progress-bar"></div>
+      </div>
+    </section>
+
+    <div id="emptyHint" class="empty-hint">
+      Готовые вертикальные клипы (9:16) появятся здесь автоматически по мере нарезки.
+    </div>
+
+    <main id="clipsGrid" class="clips-grid"></main>
+  </div>
+
+  <script>
+    const sliceForm = document.getElementById("sliceForm");
+    const urlInput = document.getElementById("urlInput");
+    const sliceBtn = document.getElementById("sliceBtn");
+    const sliceBtnText = document.getElementById("sliceBtnText");
+    const statusBox = document.getElementById("statusBox");
+    const statusMessage = document.getElementById("statusMessage");
+    const statusCounter = document.getElementById("statusCounter");
+    const videoTitle = document.getElementById("videoTitle");
+    const progressBar = document.getElementById("progressBar");
+    const bgmBadge = document.getElementById("bgmBadge");
+    const bgmText = document.getElementById("bgmText");
+    const clipsGrid = document.getElementById("clipsGrid");
+    const emptyHint = document.getElementById("emptyHint");
+
+    let currentJobId = null;
+    const renderedClipKeys = new Set();
+    let pollTimer = null;
+
+    function formatTime(seconds) {
+      const total = Math.max(0, Math.floor(seconds));
+      const mins = Math.floor(total / 60);
+      const secs = total % 60;
+      return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+
+    function formatSize(bytes) {
+      if (!bytes || bytes <= 0) return "";
+      const mb = bytes / (1024 * 1024);
+      return `${mb.toFixed(1)} МБ`;
+    }
+
+    function createClipCard(clip) {
+      const card = document.createElement("article");
+      card.className = "clip-card";
+
+      const endSec = clip.start_sec + clip.duration_sec;
+      const timeRange = `${formatTime(clip.start_sec)} – ${formatTime(endSec)}`;
+      const sizeText = formatSize(clip.size_bytes);
+
+      const videoWrap = document.createElement("div");
+      videoWrap.className = "clip-video-wrap";
+
+      const video = document.createElement("video");
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      video.src = clip.url;
+      videoWrap.appendChild(video);
+
+      const footer = document.createElement("div");
+      footer.className = "clip-footer";
+
+      const meta = document.createElement("div");
+      meta.className = "clip-meta";
+
+      const title = document.createElement("span");
+      title.className = "clip-title";
+      title.textContent = `Шортс #${String(clip.index).padStart(2, "0")}`;
+
+      const time = document.createElement("span");
+      time.className = "clip-time";
+      time.textContent = timeRange;
+
+      meta.appendChild(title);
+      meta.appendChild(time);
+
+      const downloadBtn = document.createElement("a");
+      downloadBtn.className = "download-btn";
+      downloadBtn.href = clip.download_url;
+      downloadBtn.download = clip.filename;
+      downloadBtn.textContent = sizeText ? `Скачать (${sizeText})` : "Скачать";
+
+      footer.appendChild(meta);
+      footer.appendChild(downloadBtn);
+
+      card.appendChild(videoWrap);
+      card.appendChild(footer);
+      return card;
+    }
+
+    function updateBgmBadge(bgmEnabled, volumePercent) {
+      if (bgmEnabled) {
+        bgmBadge.classList.add("active");
+        bgmText.textContent = `Фоновый трек zemlya.mp3 активен (${volumePercent || 12}%)`;
+      } else {
+        bgmBadge.classList.remove("active");
+        bgmText.textContent = "Фоновый трек zemlya.mp3 не найден в корне (без фоновой музыки)";
+      }
+    }
+
+    function computeProgressPercent(status) {
+      if (status.state === "idle") return 0;
+      if (status.state === "completed") return 100;
+      if (status.state === "downloading") {
+        // 0..25% шкалы отводим под скачивание
+        return Math.max(4, Math.min(25, (status.download_progress || 0) * 0.25));
+      }
+      if (status.state === "cutting") {
+        const total = Math.max(1, status.total_clips || 15);
+        const done = status.completed_clips || 0;
+        return Math.min(99, 25 + (done / total) * 75);
+      }
+      return 100;
+    }
+
+    function applyStatus(status) {
+      updateBgmBadge(Boolean(status.bgm_enabled), status.bgm_volume_percent);
+
+      const isRunning = Boolean(status.is_running);
+      urlInput.disabled = isRunning;
+      sliceBtn.disabled = isRunning;
+      sliceBtn.classList.toggle("loading", isRunning);
+      sliceBtnText.textContent = isRunning ? "Обработка..." : "Нарезать";
+
+      statusBox.classList.remove("error", "completed");
+      if (status.state === "error") {
+        statusBox.classList.add("error");
+      } else if (status.state === "completed") {
+        statusBox.classList.add("completed");
+      }
+
+      statusMessage.textContent = status.message || "";
+
+      if (status.video_title) {
+        videoTitle.textContent = `Видео: ${status.video_title}`;
+        videoTitle.classList.remove("hidden");
+      } else {
+        videoTitle.classList.add("hidden");
+      }
+
+      if (status.state === "cutting" || status.state === "completed") {
+        statusCounter.textContent = `${status.completed_clips || 0} / ${status.total_clips || 0}`;
+      } else if (status.state === "downloading") {
+        statusCounter.textContent = `${Math.round(status.download_progress || 0)}%`;
+      } else {
+        statusCounter.textContent = "";
+      }
+
+      progressBar.style.width = `${computeProgressPercent(status)}%`;
+
+      // Сбрасываем сетку только при запуске нового задания
+      if (status.job_id !== currentJobId) {
+        currentJobId = status.job_id;
+        renderedClipKeys.clear();
+        clipsGrid.innerHTML = "";
+      }
+
+      const clips = Array.isArray(status.clips) ? status.clips : [];
+      for (const clip of clips) {
+        const key = `${status.job_id}:${clip.filename}`;
+        if (!renderedClipKeys.has(key)) {
+          renderedClipKeys.add(key);
+          clipsGrid.appendChild(createClipCard(clip));
+        }
+      }
+
+      emptyHint.classList.toggle("hidden", clips.length > 0);
+
+      if (isRunning) {
+        schedulePoll();
+      } else {
+        stopPoll();
+      }
+    }
+
+    function schedulePoll() {
+      if (pollTimer !== null) return;
+      pollTimer = window.setInterval(fetchStatus, 1500);
+    }
+
+    function stopPoll() {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    async function fetchStatus() {
+      try {
+        const response = await fetch("/api/status", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = await response.json();
+        applyStatus(data);
+      } catch (err) {
+        console.error("Ошибка опроса статуса:", err);
+      }
+    }
+
+    sliceForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const url = urlInput.value.trim();
+      if (!url) return;
+
+      sliceBtn.disabled = true;
+      sliceBtn.classList.add("loading");
+      sliceBtnText.textContent = "Запуск...";
+      statusBox.classList.remove("error", "completed");
+
+      try {
+        const response = await fetch("/api/process", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          statusBox.classList.add("error");
+          statusMessage.textContent = data.error || "Не удалось запустить обработку.";
+          sliceBtn.disabled = false;
+          sliceBtn.classList.remove("loading");
+          sliceBtnText.textContent = "Нарезать";
+          return;
+        }
+        applyStatus(data);
+      } catch (err) {
+        statusBox.classList.add("error");
+        statusMessage.textContent = "Ошибка соединения с локальным сервером.";
+        sliceBtn.disabled = false;
+        sliceBtn.classList.remove("loading");
+        sliceBtnText.textContent = "Нарезать";
+      }
+    });
+
+    // Загружаем текущее состояние при открытии страницы
+    fetchStatus();
+  </script>
+</body>
+</html>
