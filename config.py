@@ -9,8 +9,11 @@ from pathlib import Path
 BASE_DIR: Path = Path(__file__).resolve().parent
 OUTPUT_DIR: Path = BASE_DIR / "output"
 TEMP_DOWNLOAD_DIR: Path = BASE_DIR / "temp_download"
+BGM_UPLOAD_DIR: Path = BASE_DIR / "uploads"
 WEB_STATIC_DIR: Path = BASE_DIR / "web" / "static"
 BGM_PATH: Path = BASE_DIR / "zemlya.mp3"
+MAX_BGM_UPLOAD_BYTES: int = 50 * 1024 * 1024  # 50 MB
+ALLOWED_AUDIO_EXTENSIONS: tuple[str, ...] = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac")
 
 HOST: str = os.environ.get("SHORTS_HOST", "127.0.0.1")
 PORT: int = int(os.environ.get("SHORTS_PORT", "8000"))
@@ -44,6 +47,12 @@ MAX_GPU_CONCURRENT_JOBS: int = int(os.environ.get("SHORTS_GPU_WORKERS", "4"))
 BGM_VOLUME: float = 0.12
 ORIGINAL_AUDIO_VOLUME: float = 1.0
 
+ENABLE_SUBTITLES_DEFAULT: bool = True
+SUBTITLE_FONT: str = "Arial"
+SUBTITLE_MAX_CHARS_PER_CUE: int = 34
+SUBTITLE_MAX_WORDS_PER_CUE: int = 5
+WHISPER_MODEL_SIZE: str = os.environ.get("SHORTS_WHISPER_MODEL", "base")
+
 
 @dataclass(frozen=True)
 class AppConfig:
@@ -52,8 +61,11 @@ class AppConfig:
     base_dir: Path = BASE_DIR
     output_dir: Path = OUTPUT_DIR
     temp_download_dir: Path = TEMP_DOWNLOAD_DIR
+    bgm_upload_dir: Path = BGM_UPLOAD_DIR
     web_static_dir: Path = WEB_STATIC_DIR
     bgm_path: Path = BGM_PATH
+    max_bgm_upload_bytes: int = MAX_BGM_UPLOAD_BYTES
+    allowed_audio_extensions: tuple[str, ...] = ALLOWED_AUDIO_EXTENSIONS
 
     host: str = HOST
     port: int = PORT
@@ -84,10 +96,17 @@ class AppConfig:
     bgm_volume: float = BGM_VOLUME
     original_audio_volume: float = ORIGINAL_AUDIO_VOLUME
 
+    enable_subtitles_default: bool = ENABLE_SUBTITLES_DEFAULT
+    subtitle_font: str = SUBTITLE_FONT
+    subtitle_max_chars_per_cue: int = SUBTITLE_MAX_CHARS_PER_CUE
+    subtitle_max_words_per_cue: int = SUBTITLE_MAX_WORDS_PER_CUE
+    whisper_model_size: str = WHISPER_MODEL_SIZE
+
     def ensure_directories(self) -> None:
-        """Создаёт рабочие директории output и temp_download, если их нет."""
+        """Создаёт рабочие директории output, temp_download и uploads, если их нет."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.temp_download_dir.mkdir(parents=True, exist_ok=True)
+        self.bgm_upload_dir.mkdir(parents=True, exist_ok=True)
 
     @property
     def bgm_available(self) -> bool:

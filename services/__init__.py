@@ -3,6 +3,7 @@
 from services.cutter import ClipSegment, HardwareProfile, ShortsCutter, VideoInfo
 from services.downloader import DownloadedVideo, VideoDownloader
 from services.processor import ClipItem, JobStatus, ShortsProcessor
+from services.subtitles import SubtitleCue, SubtitleGenerator
 
 __all__ = [
     "ClipItem",
@@ -12,6 +13,8 @@ __all__ = [
     "JobStatus",
     "ShortsCutter",
     "ShortsProcessor",
+    "SubtitleCue",
+    "SubtitleGenerator",
     "VideoDownloader",
     "VideoInfo",
 ]

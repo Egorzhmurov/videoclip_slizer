@@ -21,6 +21,7 @@ from i18n import (
 )
 from services.cutter import ClipSegment, ShortsCutter
 from services.downloader import VideoDownloader
+from services.subtitles import SubtitleCue, SubtitleGenerator
 
 
 @dataclass
@@ -47,7 +48,11 @@ class JobStatus:
     source_url: str = ""
     video_title: str = ""
     bgm_enabled: bool = False
+    bgm_filename: str | None = None
+    bgm_is_custom: bool = False
     bgm_volume_percent: int = 12
+    subtitles_enabled: bool = True
+    subtitles_source: str = "none"  # none | youtube | whisper
     download_progress: float = 0.0
     total_clips: int = 0
     completed_clips: int = 0
@@ -77,7 +82,11 @@ class JobStatus:
             "source_url": self.source_url,
             "video_title": self.video_title,
             "bgm_enabled": self.bgm_enabled,
+            "bgm_filename": self.bgm_filename,
+            "bgm_is_custom": self.bgm_is_custom,
             "bgm_volume_percent": self.bgm_volume_percent,
+            "subtitles_enabled": self.subtitles_enabled,
+            "subtitles_source": self.subtitles_source,
             "download_progress": self.download_progress,
             "total_clips": self.total_clips,
             "completed_clips": self.completed_clips,
@@ -104,22 +113,90 @@ class ShortsProcessor:
         config: AppConfig,
         downloader: VideoDownloader,
         cutter: ShortsCutter,
+        subtitle_generator: SubtitleGenerator | None = None,
     ) -> None:
         self._config = config
         self._downloader = downloader
         self._cutter = cutter
+        self._subtitles = subtitle_generator or SubtitleGenerator(config=config)
         self._lock = threading.Lock()
         self._worker_thread: threading.Thread | None = None
+        self._custom_bgm_path: Path | None = None
+        self._custom_bgm_name: str | None = None
         self._status = JobStatus(
             bgm_enabled=self._config.bgm_available,
+            bgm_filename=self._config.bgm_path.name if self._config.bgm_available else None,
+            bgm_is_custom=False,
             bgm_volume_percent=round(self._config.bgm_volume * 100),
+            subtitles_enabled=self._config.enable_subtitles_default,
         )
+
+    def _active_bgm(self) -> tuple[Path | None, str | None, bool]:
+        """Возвращает (path, display_name, is_custom) активного фонового трека."""
+        if self._custom_bgm_path is not None and self._custom_bgm_path.is_file():
+            return self._custom_bgm_path, self._custom_bgm_name or self._custom_bgm_path.name, True
+        if self._config.bgm_available:
+            return self._config.bgm_path, self._config.bgm_path.name, False
+        return None, None, False
+
+    def set_custom_bgm(self, filename: str, raw_bytes: bytes, lang: str = DEFAULT_LANGUAGE) -> dict:
+        """Сохраняет загруженный пользователем фоновый аудиотрек."""
+        norm_lang = normalize_lang(lang)
+        if not raw_bytes:
+            raise LocalizedValueError("err_bgm_empty", lang=norm_lang)
+        if len(raw_bytes) > self._config.max_bgm_upload_bytes:
+            max_mb = self._config.max_bgm_upload_bytes // (1024 * 1024)
+            raise LocalizedValueError("err_bgm_size", lang=norm_lang, max_mb=max_mb)
+
+        safe_name = Path(filename or "track.mp3").name
+        ext = Path(safe_name).suffix.lower()
+        if ext not in self._config.allowed_audio_extensions:
+            raise LocalizedValueError(
+                "err_bgm_format",
+                lang=norm_lang,
+                formats=", ".join(self._config.allowed_audio_extensions),
+            )
+
+        self._config.ensure_directories()
+        target_path = self._config.bgm_upload_dir / f"custom_bgm_{uuid.uuid4().hex[:8]}{ext}"
+        target_path.write_bytes(raw_bytes)
+
+        with self._lock:
+            old_path = self._custom_bgm_path
+            self._custom_bgm_path = target_path
+            self._custom_bgm_name = safe_name
+            self._sync_bgm_status_locked()
+            snapshot = self._build_snapshot(norm_lang)
+
+        if old_path is not None and old_path != target_path and old_path.exists():
+            old_path.unlink(missing_ok=True)
+        return snapshot
+
+    def clear_custom_bgm(self, lang: str = DEFAULT_LANGUAGE) -> dict:
+        """Удаляет загруженный пользователем трек и возвращает стандартный zemlya.mp3 (если есть)."""
+        norm_lang = normalize_lang(lang)
+        with self._lock:
+            old_path = self._custom_bgm_path
+            self._custom_bgm_path = None
+            self._custom_bgm_name = None
+            self._sync_bgm_status_locked()
+            snapshot = self._build_snapshot(norm_lang)
+
+        if old_path is not None and old_path.exists():
+            old_path.unlink(missing_ok=True)
+        return snapshot
+
+    def _sync_bgm_status_locked(self) -> None:
+        path, name, is_custom = self._active_bgm()
+        self._status.bgm_enabled = path is not None
+        self._status.bgm_filename = name
+        self._status.bgm_is_custom = is_custom
 
     def get_status(self, lang: str = DEFAULT_LANGUAGE) -> dict:
         """Возвращает потокобезопасный снимок текущего статуса на выбранном языке."""
         norm_lang = normalize_lang(lang)
         with self._lock:
-            self._status.bgm_enabled = self._config.bgm_available
+            self._sync_bgm_status_locked()
             return self._build_snapshot(norm_lang)
 
     def start_job(
@@ -127,11 +204,15 @@ class ShortsProcessor:
         url: str,
         clips_count: int | None = None,
         lang: str = DEFAULT_LANGUAGE,
+        subtitles: bool | None = None,
+        bgm_volume_percent: int | None = None,
     ) -> dict:
         """Запускает фоновый пайплайн скачивания и нарезки для переданной ссылки."""
         norm_lang = normalize_lang(lang)
         valid_url = self._downloader.validate_url(url, lang=norm_lang)
         requested_clips = self._validate_clips_count(clips_count, lang=norm_lang)
+        vol_percent = self._validate_bgm_volume(bgm_volume_percent, lang=norm_lang)
+        enable_subtitles = self._config.enable_subtitles_default if subtitles is None else bool(subtitles)
         self._cutter.ensure_tools_available(lang=norm_lang)
         self._config.ensure_directories()
 
@@ -139,14 +220,19 @@ class ShortsProcessor:
             if self._status.state in {"downloading", "cutting"}:
                 raise JobAlreadyRunningError(lang=norm_lang)
 
+            bgm_path, bgm_name, bgm_is_custom = self._active_bgm()
             job_id = uuid.uuid4().hex[:12]
             self._status = JobStatus(
                 job_id=job_id,
                 state="downloading",
                 message_key="status_preparing_download",
                 source_url=valid_url,
-                bgm_enabled=self._config.bgm_available,
-                bgm_volume_percent=round(self._config.bgm_volume * 100),
+                bgm_enabled=bgm_path is not None and vol_percent > 0,
+                bgm_filename=bgm_name,
+                bgm_is_custom=bgm_is_custom,
+                bgm_volume_percent=vol_percent,
+                subtitles_enabled=enable_subtitles,
+                subtitles_source="none",
                 download_progress=0.0,
                 total_clips=requested_clips,
                 completed_clips=0,
@@ -156,13 +242,22 @@ class ShortsProcessor:
 
         worker = threading.Thread(
             target=self._run_pipeline,
-            args=(job_id, valid_url, requested_clips, norm_lang),
+            args=(job_id, valid_url, requested_clips, norm_lang, enable_subtitles, bgm_path, vol_percent / 100.0),
             name=f"shorts-worker-{job_id}",
             daemon=True,
         )
         self._worker_thread = worker
         worker.start()
         return snapshot
+
+    def _validate_bgm_volume(self, vol_percent: int | None, lang: str = DEFAULT_LANGUAGE) -> int:
+        if vol_percent is None:
+            return round(self._config.bgm_volume * 100)
+        if isinstance(vol_percent, bool) or not isinstance(vol_percent, int):
+            raise LocalizedValueError("err_bgm_volume_range", lang=lang)
+        if vol_percent < 0 or vol_percent > 100:
+            raise LocalizedValueError("err_bgm_volume_range", lang=lang)
+        return vol_percent
 
     def _build_snapshot(self, lang: str) -> dict:
         snapshot = self._status.to_dict(lang=lang)
@@ -213,6 +308,9 @@ class ShortsProcessor:
         url: str,
         requested_clips: int,
         lang: str = DEFAULT_LANGUAGE,
+        enable_subtitles: bool = True,
+        selected_bgm_path: Path | None = None,
+        bgm_volume: float | None = None,
     ) -> None:
         temp_job_dir = self._config.temp_download_dir / job_id
         output_job_dir = self._config.output_dir / job_id
@@ -236,6 +334,7 @@ class ShortsProcessor:
                 job_id=job_id,
                 on_progress=on_download_progress,
                 lang=lang,
+                download_subtitles=enable_subtitles,
             )
 
             video_info = self._cutter.probe_video(downloaded.file_path, lang=lang)
@@ -243,14 +342,31 @@ class ShortsProcessor:
             if not segments:
                 raise LocalizedRuntimeError("err_segments_failed", lang=lang)
 
-            bgm_path = self._config.bgm_path if self._config.bgm_available else None
+            all_cues: list[SubtitleCue] = []
+            subtitles_source = "none"
+            if enable_subtitles:
+                with self._lock:
+                    self._status.message_key = "status_generating_subtitles"
+                    self._status.message_params = {}
+                if downloaded.subtitle_path is not None:
+                    all_cues = self._subtitles.load_cues_from_file(downloaded.subtitle_path)
+                    if all_cues:
+                        subtitles_source = "youtube"
+                if not all_cues and video_info.has_audio:
+                    all_cues = self._subtitles.generate_cues_via_whisper(downloaded.file_path)
+                    if all_cues:
+                        subtitles_source = "whisper"
+
+            bgm_path = selected_bgm_path if (selected_bgm_path is not None and selected_bgm_path.is_file()) else None
+            effective_bgm_vol = self._config.bgm_volume if bgm_volume is None else bgm_volume
 
             with self._lock:
                 self._status.state = "cutting"
                 self._status.video_title = downloaded.title
                 self._status.download_progress = 100.0
                 self._status.total_clips = len(segments)
-                self._status.bgm_enabled = bgm_path is not None
+                self._status.bgm_enabled = bgm_path is not None and effective_bgm_vol > 0.0
+                self._status.subtitles_source = subtitles_source
                 self._status.message_key = "status_cutting_init"
                 self._status.message_params = {"total": len(segments)}
 
@@ -278,6 +394,14 @@ class ShortsProcessor:
             def process_segment(segment: ClipSegment) -> ClipItem:
                 filename = f"short_{segment.index:02d}.mp4"
                 clip_path = output_job_dir / filename
+                clip_ass_path: Path | None = None
+                if all_cues:
+                    clip_ass_path = self._subtitles.build_clip_ass(
+                        all_cues=all_cues,
+                        segment_start=segment.start_sec,
+                        segment_duration=segment.duration_sec,
+                        output_ass_path=temp_job_dir / f"short_{segment.index:02d}.ass",
+                    )
                 # В гибридном режиме равномерно распределяем клипы между GPU и CPU
                 prefer_gpu = hw.gpu_backend is not None and (
                     not use_hybrid or (segment.index % 2 == 1)
@@ -291,6 +415,8 @@ class ShortsProcessor:
                     lang=lang,
                     video_info=video_info,
                     prefer_gpu=prefer_gpu,
+                    subtitle_path=clip_ass_path,
+                    bgm_volume=effective_bgm_vol,
                 )
                 return ClipItem(
                     index=segment.index,

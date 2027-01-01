@@ -72,6 +72,10 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
         query = parse_qs(parsed.query)
         lang = self._resolve_lang(query)
 
+        if parsed.path == "/api/bgm":
+            self._handle_bgm_upload(query, lang)
+            return
+
         if parsed.path != "/api/process":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_route_not_found", lang=lang)})
             return
@@ -107,11 +111,36 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+        raw_subtitles = body.get("subtitles")
+        subtitles: bool | None = None
+        if raw_subtitles is not None:
+            subtitles = bool(raw_subtitles)
+
+        raw_bgm_vol = body.get("bgm_volume_percent")
+        bgm_volume_percent: int | None = None
+        if raw_bgm_vol is not None and raw_bgm_vol != "":
+            if isinstance(raw_bgm_vol, bool):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": translate("err_bgm_volume_range", lang=lang)},
+                )
+                return
+            try:
+                bgm_volume_percent = int(raw_bgm_vol)
+            except (TypeError, ValueError):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": translate("err_bgm_volume_range", lang=lang)},
+                )
+                return
+
         try:
             status = self.app_server.processor.start_job(
                 url,
                 clips_count=clips_count,
                 lang=lang,
+                subtitles=subtitles,
+                bgm_volume_percent=bgm_volume_percent,
             )
         except LocalizedValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": exc.render(lang)})
@@ -130,6 +159,48 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
             return
 
         self._send_json(HTTPStatus.ACCEPTED, status)
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        lang = self._resolve_lang(query)
+        if parsed.path != "/api/bgm":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_route_not_found", lang=lang)})
+            return
+        status = self.app_server.processor.clear_custom_bgm(lang=lang)
+        self._send_json(HTTPStatus.OK, status)
+
+    def _handle_bgm_upload(self, query: dict[str, list[str]], lang: str) -> None:
+        raw_length = self.headers.get("Content-Length")
+        if not raw_length:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": translate("err_bgm_empty", lang=lang)})
+            return
+        try:
+            length = int(raw_length)
+        except ValueError:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": translate("err_content_length", lang=lang)})
+            return
+
+        max_bytes = self.app_server.config.max_bgm_upload_bytes
+        if length <= 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": translate("err_bgm_empty", lang=lang)})
+            return
+        if length > max_bytes:
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"error": translate("err_bgm_size", lang=lang, max_mb=max_bytes // (1024 * 1024))},
+            )
+            return
+
+        raw_name = self.headers.get("X-Filename") or query.get("filename", ["track.mp3"])[0]
+        filename = unquote(raw_name)
+        raw_bytes = self.rfile.read(length)
+        try:
+            status = self.app_server.processor.set_custom_bgm(filename, raw_bytes, lang=lang)
+        except LocalizedValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": exc.render(lang)})
+            return
+        self._send_json(HTTPStatus.OK, status)
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
         """Лаконичный вывод логов запросов в консоль."""

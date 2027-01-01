@@ -6,6 +6,7 @@ from config import AppConfig
 from services.cutter import ShortsCutter
 from services.downloader import VideoDownloader
 from services.processor import ShortsProcessor
+from services.subtitles import SubtitleGenerator
 from web.server import ShortsHTTPServer
 
 
@@ -21,10 +22,12 @@ def create_server(config: AppConfig | None = None) -> ShortsHTTPServer:
         http_chunk_size=app_config.download_http_chunk_size,
     )
     cutter = ShortsCutter(config=app_config)
+    subtitles = SubtitleGenerator(config=app_config)
     processor = ShortsProcessor(
         config=app_config,
         downloader=downloader,
         cutter=cutter,
+        subtitle_generator=subtitles,
     )
     return ShortsHTTPServer(config=app_config, processor=processor)
 

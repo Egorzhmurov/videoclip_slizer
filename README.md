@@ -23,20 +23,24 @@ python main.py
 
 ```text
 ├── main.py                # точка входа (инициализация и запуск сервера)
-├── config.py              # константы, пути, параметры нарезки и звука
+├── config.py              # константы, пути, параметры нарезки, звука, GPU и субтитров
 ├── i18n.py                # локализация (uk, en) для бэкенда и API
 ├── requirements.txt       # yt-dlp
 ├── services/
 │   ├── __init__.py
-│   ├── downloader.py      # класс VideoDownloader (yt-dlp)
-│   ├── cutter.py          # класс ShortsCutter (ffmpeg/ffprobe)
-│   └── processor.py       # класс ShortsProcessor (оркестратор, поток, статус)
+│   ├── downloader.py      # класс VideoDownloader (yt-dlp, 1080p H.264, автосубтитры)
+│   ├── cutter.py          # класс ShortsCutter (ffmpeg/ffprobe, автодетект GPU + CPU)
+│   ├── subtitles.py       # класс SubtitleGenerator (VTT/SRT парсер, ASS-рендер, Whisper fallback)
+│   └── processor.py       # класс ShortsProcessor (оркестратор, параллельные потоки, статус, BGM)
 ├── web/
 │   ├── __init__.py
-│   ├── server.py          # HTTP-сервер и API-эндпоинты
+│   ├── server.py          # HTTP-сервер и API-эндпоинты (/api/process, /api/status, /api/bgm)
 │   └── static/
-│       └── index.html     # интерфейс: 1 инпут, кнопка, статус, сетка видео
+│       └── index.html     # интерфейс: ссылка, кол-во клипов, drag-and-drop трек + громкость, субтитры
 ├── output/                # создаётся автоматически (готовые клипы)
-├── temp_download/         # создаётся автоматически (исходное видео)
-└── zemlya.mp3             # опциональный фоновый трек (лежит в корне)
+├── temp_download/         # создаётся автоматически (исходное видео и субтитры)
+├── uploads/               # создаётся автоматически (загруженные через UI фоновые треки)
+└── zemlya.mp3             # опциональный фоновый трек по умолчанию (лежит в корне)
 ```
+
+> Опционально: для генерации субтитров у роликов без YouTube-субтитров можно установить `pip install faster-whisper` (автоматически использует CUDA или CPU).

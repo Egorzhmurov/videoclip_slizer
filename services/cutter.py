@@ -288,6 +288,8 @@ class ShortsCutter:
         lang: str = DEFAULT_LANGUAGE,
         video_info: VideoInfo | None = None,
         prefer_gpu: bool = True,
+        subtitle_path: Path | None = None,
+        bgm_volume: float | None = None,
     ) -> Path:
         """Нарезает один вертикальный клип (9:16), используя GPU при наличии с безопасным фолбэком на CPU."""
         self.ensure_tools_available(lang=lang)
@@ -295,8 +297,10 @@ class ShortsCutter:
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temp_output = output_path.with_name(f".tmp_{output_path.name}")
-        use_bgm = bgm_path is not None and bgm_path.is_file()
+        effective_bgm_vol = self._config.bgm_volume if bgm_volume is None else max(0.0, min(1.0, bgm_volume))
+        use_bgm = bgm_path is not None and bgm_path.is_file() and effective_bgm_vol > 0.0
         effective_bgm = bgm_path if use_bgm else None
+        effective_sub = subtitle_path if (subtitle_path is not None and subtitle_path.is_file()) else None
 
         hw = self.detect_hardware() if prefer_gpu else HardwareProfile()
         if prefer_gpu and hw.gpu_backend is not None:
@@ -308,6 +312,8 @@ class ShortsCutter:
                 bgm_path=effective_bgm,
                 hw=hw,
                 video_info=video_info,
+                subtitle_path=effective_sub,
+                bgm_volume=effective_bgm_vol,
             )
             with self._gpu_semaphore:
                 gpu_result = subprocess.run(
@@ -323,8 +329,6 @@ class ShortsCutter:
                 return output_path
             if temp_output.exists():
                 temp_output.unlink(missing_ok=True)
-            # Если GPU-команда не сработала (например, редкий формат пикселей или лимит сессий),
-            # прозрачно переходим на надёжный CPU-фолбэк.
 
         cpu_cmd = self._build_cpu_command(
             source_path=source_path,
@@ -332,6 +336,8 @@ class ShortsCutter:
             output_path=temp_output,
             has_audio=has_audio,
             bgm_path=effective_bgm,
+            subtitle_path=effective_sub,
+            bgm_volume=effective_bgm_vol,
         )
         result = subprocess.run(
             cpu_cmd,
@@ -376,6 +382,34 @@ class ShortsCutter:
         bottom = total_y - top
         return f"{top}x{bottom}x0x0"
 
+    @staticmethod
+    def _escape_filter_path(path: Path) -> str:
+        """Экранирует путь для FFmpeg filtergraph (включая Windows-диски C\\:/...)."""
+        posix = path.resolve().as_posix()
+        return (
+            posix.replace("\\", "\\\\")
+            .replace(":", r"\:")
+            .replace("'", r"\'")
+            .replace("[", r"\[")
+            .replace("]", r"\]")
+            .replace(",", r"\,")
+            .replace(";", r"\;")
+        )
+
+    def _build_software_video_filter(self, subtitle_path: Path | None) -> str:
+        width = self._config.output_width
+        height = self._config.output_height
+        parts = [
+            "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)'",
+            f"scale={width}:{height}:flags=fast_bilinear",
+            "setsar=1",
+        ]
+        if subtitle_path is not None:
+            escaped = self._escape_filter_path(subtitle_path)
+            parts.append(f"ass=filename='{escaped}'")
+        parts.append("format=yuv420p")
+        return ",".join(parts)
+
     def _build_gpu_command(
         self,
         source_path: Path,
@@ -385,16 +419,19 @@ class ShortsCutter:
         bgm_path: Path | None,
         hw: HardwareProfile,
         video_info: VideoInfo | None,
+        subtitle_path: Path | None = None,
+        bgm_volume: float | None = None,
     ) -> list[str]:
         assert self._ffmpeg is not None
         width = self._config.output_width
         height = self._config.output_height
 
-        # Проверяем возможность полного zero-copy CUDA/CUVID пайплайна на NVIDIA
+        # Полный zero-copy CUDA/CUVID используем, когда не нужно вжигать ASS-субтитры через libass
         cuvid_decoder: str | None = None
         cuvid_crop: str | None = None
         if (
-            hw.gpu_backend == "nvenc"
+            subtitle_path is None
+            and hw.gpu_backend == "nvenc"
             and hw.cuda_available
             and video_info is not None
             and (not video_info.pix_fmt or video_info.pix_fmt in _CUVID_SAFE_PIX_FMTS)
@@ -437,14 +474,10 @@ class ShortsCutter:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
 
         if cuvid_decoder and cuvid_crop:
-            # Видео уже кропнуто и отмасштабировано в VRAM — передаём 0:v:0 напрямую в NVENC
-            self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path)
+            self._append_audio_mapping_zerocopy(cmd, segment, has_audio, bgm_path, bgm_volume)
         else:
-            video_filter = (
-                "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)',"
-                f"scale={width}:{height}:flags=fast_bilinear,setsar=1,format=yuv420p"
-            )
-            self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path)
+            video_filter = self._build_software_video_filter(subtitle_path)
+            self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume)
 
         if hw.gpu_backend == "nvenc":
             cmd.extend(
@@ -501,15 +534,11 @@ class ShortsCutter:
         output_path: Path,
         has_audio: bool,
         bgm_path: Path | None,
+        subtitle_path: Path | None = None,
+        bgm_volume: float | None = None,
     ) -> list[str]:
         assert self._ffmpeg is not None
-        width = self._config.output_width
-        height = self._config.output_height
-        # Сначала кропаем центр до 9:16, затем масштабируем — в ~3 раза меньше пикселей для скейла
-        video_filter = (
-            "crop='min(iw,trunc(ih*9/16/2)*2)':'min(ih,trunc(iw*16/9/2)*2)',"
-            f"scale={width}:{height}:flags=fast_bilinear,setsar=1,format=yuv420p"
-        )
+        video_filter = self._build_software_video_filter(subtitle_path)
 
         cmd: list[str] = [
             self._ffmpeg,
@@ -526,7 +555,7 @@ class ShortsCutter:
         if bgm_path is not None:
             cmd.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
 
-        self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path)
+        self._append_filter_and_mapping(cmd, video_filter, segment, has_audio, bgm_path, bgm_volume)
 
         cmd.extend(
             [
@@ -562,9 +591,10 @@ class ShortsCutter:
         segment: ClipSegment,
         has_audio: bool,
         bgm_path: Path | None,
+        bgm_volume: float | None = None,
     ) -> None:
+        bgm_vol = self._config.bgm_volume if bgm_volume is None else bgm_volume
         if has_audio and bgm_path is not None:
-            bgm_vol = self._config.bgm_volume
             orig_vol = self._config.original_audio_volume
             filter_complex = (
                 f"[0:a]volume={orig_vol:.2f}[orig];"
@@ -573,7 +603,6 @@ class ShortsCutter:
             )
             cmd.extend(["-filter_complex", filter_complex, "-map", "0:v:0", "-map", "[aout]"])
         elif not has_audio and bgm_path is not None:
-            bgm_vol = self._config.bgm_volume
             cmd.extend(["-filter_complex", f"[1:a]volume={bgm_vol:.2f}[aout]", "-map", "0:v:0", "-map", "[aout]"])
         elif has_audio:
             cmd.extend(["-map", "0:v:0", "-map", "0:a:0"])
@@ -588,9 +617,10 @@ class ShortsCutter:
         segment: ClipSegment,
         has_audio: bool,
         bgm_path: Path | None,
+        bgm_volume: float | None = None,
     ) -> None:
+        bgm_vol = self._config.bgm_volume if bgm_volume is None else bgm_volume
         if has_audio and bgm_path is not None:
-            bgm_vol = self._config.bgm_volume
             orig_vol = self._config.original_audio_volume
             filter_complex = (
                 f"[0:v]{video_filter}[vout];"
@@ -600,7 +630,6 @@ class ShortsCutter:
             )
             cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]"])
         elif not has_audio and bgm_path is not None:
-            bgm_vol = self._config.bgm_volume
             filter_complex = f"[0:v]{video_filter}[vout];[1:a]volume={bgm_vol:.2f}[aout]"
             cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]"])
         elif has_audio:

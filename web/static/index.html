@@ -78,48 +78,55 @@
 
     header {
       text-align: center;
-      margin-bottom: 28px;
+      margin-bottom: 24px;
     }
 
     h1 {
       font-size: clamp(1.75rem, 3vw, 2.35rem);
       font-weight: 700;
       letter-spacing: -0.02em;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
 
     .subtitle {
       color: var(--muted);
-      font-size: 0.98rem;
+      font-size: 0.96rem;
       margin-bottom: 14px;
     }
 
-    .bgm-badge {
+    .badges-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .info-badge {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      font-size: 0.85rem;
-      padding: 6px 12px;
+      font-size: 0.82rem;
+      padding: 5px 12px;
       border-radius: 999px;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--muted);
     }
 
-    .bgm-dot {
+    .badge-dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
       background: var(--muted);
     }
 
-    .bgm-badge.active {
+    .info-badge.active {
       color: #d1fae5;
       border-color: rgba(34, 197, 94, 0.45);
       background: rgba(34, 197, 94, 0.12);
     }
 
-    .bgm-badge.active .bgm-dot {
+    .info-badge.active .badge-dot {
       background: var(--success);
     }
 
@@ -128,8 +135,11 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 18px;
-      margin-bottom: 20px;
+      margin-bottom: 18px;
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
     }
 
     .input-row {
@@ -187,7 +197,7 @@
     }
 
     .count-input {
-      width: 64px;
+      width: 60px;
       height: 36px;
       border: none;
       background: transparent;
@@ -219,7 +229,7 @@
       justify-content: center;
       gap: 8px;
       transition: background 0.2s, transform 0.1s, opacity 0.2s;
-      min-width: 150px;
+      min-width: 144px;
     }
 
     .submit-btn:hover:not(:disabled) {
@@ -233,6 +243,143 @@
     .submit-btn:disabled {
       opacity: 0.6;
       cursor: not-allowed;
+    }
+
+    .options-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 14px;
+      align-items: stretch;
+    }
+
+    @media (max-width: 780px) {
+      .options-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .bgm-dropzone {
+      border: 1.5px dashed var(--border);
+      border-radius: 12px;
+      background: #10131b;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+    }
+
+    .bgm-dropzone:hover,
+    .bgm-dropzone.drag-over {
+      border-color: var(--accent);
+      background: rgba(255, 59, 92, 0.07);
+    }
+
+    .bgm-dropzone.has-track {
+      border-style: solid;
+      border-color: rgba(34, 197, 94, 0.45);
+      background: rgba(34, 197, 94, 0.06);
+    }
+
+    .bgm-drop-left {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 180px;
+      flex: 1 1 200px;
+    }
+
+    .bgm-drop-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .bgm-drop-hint {
+      font-size: 0.79rem;
+      color: var(--muted);
+    }
+
+    .bgm-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .volume-control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #0b0e14;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 10px;
+    }
+
+    .volume-label {
+      font-size: 0.8rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .volume-slider {
+      width: 110px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .volume-value {
+      font-size: 0.84rem;
+      font-weight: 600;
+      min-width: 38px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .clear-bgm-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-hover);
+      color: var(--muted);
+      font-size: 0.8rem;
+      padding: 6px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s;
+    }
+
+    .clear-bgm-btn:hover {
+      color: var(--text);
+      border-color: var(--error);
+    }
+
+    .subtitles-toggle {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: #10131b;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+
+    .subtitles-toggle input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .subtitles-toggle span {
+      font-size: 0.9rem;
+      font-weight: 500;
     }
 
     .spinner {
@@ -260,7 +407,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 16px 18px;
-      margin-bottom: 28px;
+      margin-bottom: 24px;
     }
 
     .status-box.error {
@@ -438,10 +585,16 @@
 
     <header>
       <h1 id="pageHeading">YouTube → Шортси</h1>
-      <p id="pageSubtitle" class="subtitle">Вертикальна нарізка 9:16 з попереднім переглядом і завантаженням по мірі готовності</p>
-      <div id="bgmBadge" class="bgm-badge">
-        <span class="bgm-dot"></span>
-        <span id="bgmText">Перевірка фонового треку zemlya.mp3...</span>
+      <p id="pageSubtitle" class="subtitle">Вертикальна нарізка 9:16 з автосубтитрами, фоновою музикою та GPU-прискоренням</p>
+      <div class="badges-row">
+        <div id="bgmBadge" class="info-badge">
+          <span class="badge-dot"></span>
+          <span id="bgmText">Перевірка фонового треку...</span>
+        </div>
+        <div id="hwBadge" class="info-badge active hidden">
+          <span class="badge-dot"></span>
+          <span id="hwText"></span>
+        </div>
       </div>
     </header>
 
@@ -473,6 +626,29 @@
           <span id="sliceBtnText">Нарізати</span>
         </button>
       </form>
+
+      <div class="options-row">
+        <div id="bgmDropzone" class="bgm-dropzone" role="button" tabindex="0">
+          <input id="bgmFileInput" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,audio/*" class="hidden" />
+          <div class="bgm-drop-left">
+            <span id="bgmDropTitle" class="bgm-drop-title">Перетягніть аудіотрек сюди або натисніть для вибору</span>
+            <span id="bgmDropHint" class="bgm-drop-hint">MP3, WAV, M4A, OGG, FLAC — застосується до всіх кліпів</span>
+          </div>
+          <div class="bgm-controls" id="bgmControls">
+            <div class="volume-control">
+              <span id="volumeLabel" class="volume-label">Гучність:</span>
+              <input id="bgmVolumeSlider" class="volume-slider" type="range" min="0" max="100" step="1" value="12" />
+              <span id="bgmVolumeValue" class="volume-value">12%</span>
+            </div>
+            <button id="clearBgmBtn" type="button" class="clear-bgm-btn hidden">Прибрати</button>
+          </div>
+        </div>
+
+        <label class="subtitles-toggle" for="subtitlesCheckbox">
+          <input id="subtitlesCheckbox" type="checkbox" checked />
+          <span id="subtitlesLabel">Автосубтитри</span>
+        </label>
+      </div>
     </section>
 
     <section id="statusBox" class="status-box">
@@ -498,10 +674,17 @@
       uk: {
         pageTitle: "YouTube → Шортси",
         heading: "YouTube → Шортси",
-        subtitle: "Вертикальна нарізка 9:16 з попереднім переглядом і завантаженням по мірі готовності",
-        bgmChecking: "Перевірка фонового треку zemlya.mp3...",
-        bgmActive: (v) => `Фоновий трек zemlya.mp3 активний (${v}%)`,
-        bgmMissing: "Фоновий трек zemlya.mp3 не знайдено в корені (без фонової музики)",
+        subtitle: "Вертикальна нарізка 9:16 з автосубтитрами, фоновою музикою та GPU-прискоренням",
+        bgmChecking: "Перевірка фонового треку...",
+        bgmActive: (name, v) => `Фоновий трек: ${name} (${v}%)`,
+        bgmMissing: "Фоновий трек не додано (перетягніть MP3 нижче або покладіть zemlya.mp3 у корінь)",
+        bgmDropTitle: "Перетягніть аудіотрек сюди або натисніть для вибору",
+        bgmDropLoaded: (name) => `Фоновий трек: ${name}`,
+        bgmDropHint: "MP3, WAV, M4A, OGG, FLAC — застосується до всіх кліпів",
+        bgmUploading: "Завантаження треку...",
+        bgmClear: "Прибрати",
+        volumeLabel: "Гучність:",
+        subtitlesLabel: "Автосубтитри",
         urlPlaceholder: "Вставте посилання на YouTube (наприклад, https://www.youtube.com/watch?v=...)",
         countTitle: "Скільки вертикальних кліпів нарізати",
         countLabel: "Кліпів:",
@@ -518,14 +701,22 @@
         errInvalidCount: "Вкажіть коректну кількість кліпів (мінімум 1).",
         errStartFailed: "Не вдалося запустити обробку.",
         errConnection: "Помилка з'єднання з локальним сервером.",
+        errBgmUpload: "Не вдалося завантажити аудіотрек.",
       },
       en: {
         pageTitle: "YouTube → Shorts",
         heading: "YouTube → Shorts",
-        subtitle: "Vertical 9:16 slicing with live preview and download as clips complete",
-        bgmChecking: "Checking background track zemlya.mp3...",
-        bgmActive: (v) => `Background track zemlya.mp3 active (${v}%)`,
-        bgmMissing: "Background track zemlya.mp3 not found in root (no background music)",
+        subtitle: "Vertical 9:16 slicing with auto subtitles, custom background music, and GPU acceleration",
+        bgmChecking: "Checking background track...",
+        bgmActive: (name, v) => `Background track: ${name} (${v}%)`,
+        bgmMissing: "No background track (drop an MP3 below or place zemlya.mp3 in root)",
+        bgmDropTitle: "Drag & drop an audio track here, or click to browse",
+        bgmDropLoaded: (name) => `Background track: ${name}`,
+        bgmDropHint: "MP3, WAV, M4A, OGG, FLAC — applied to all sliced clips",
+        bgmUploading: "Uploading track...",
+        bgmClear: "Remove",
+        volumeLabel: "Volume:",
+        subtitlesLabel: "Auto subtitles",
         urlPlaceholder: "Paste a YouTube link (e.g., https://www.youtube.com/watch?v=...)",
         countTitle: "How many vertical clips to slice",
         countLabel: "Clips:",
@@ -542,10 +733,13 @@
         errInvalidCount: "Please enter a valid number of clips (minimum 1).",
         errStartFailed: "Failed to start processing.",
         errConnection: "Connection error with the local server.",
+        errBgmUpload: "Failed to upload audio track.",
       },
     };
 
     const LANG_STORAGE_KEY = "shorts_app_lang";
+    const VOL_STORAGE_KEY = "shorts_app_bgm_vol";
+
     const pageHeading = document.getElementById("pageHeading");
     const pageSubtitle = document.getElementById("pageSubtitle");
     const sliceForm = document.getElementById("sliceForm");
@@ -555,6 +749,17 @@
     const clipsCountInput = document.getElementById("clipsCountInput");
     const sliceBtn = document.getElementById("sliceBtn");
     const sliceBtnText = document.getElementById("sliceBtnText");
+    const bgmDropzone = document.getElementById("bgmDropzone");
+    const bgmFileInput = document.getElementById("bgmFileInput");
+    const bgmDropTitle = document.getElementById("bgmDropTitle");
+    const bgmDropHint = document.getElementById("bgmDropHint");
+    const bgmControls = document.getElementById("bgmControls");
+    const volumeLabel = document.getElementById("volumeLabel");
+    const bgmVolumeSlider = document.getElementById("bgmVolumeSlider");
+    const bgmVolumeValue = document.getElementById("bgmVolumeValue");
+    const clearBgmBtn = document.getElementById("clearBgmBtn");
+    const subtitlesCheckbox = document.getElementById("subtitlesCheckbox");
+    const subtitlesLabel = document.getElementById("subtitlesLabel");
     const statusBox = document.getElementById("statusBox");
     const statusMessage = document.getElementById("statusMessage");
     const statusCounter = document.getElementById("statusCounter");
@@ -562,6 +767,8 @@
     const progressBar = document.getElementById("progressBar");
     const bgmBadge = document.getElementById("bgmBadge");
     const bgmText = document.getElementById("bgmText");
+    const hwBadge = document.getElementById("hwBadge");
+    const hwText = document.getElementById("hwText");
     const clipsGrid = document.getElementById("clipsGrid");
     const emptyHint = document.getElementById("emptyHint");
     const langButtons = document.querySelectorAll(".lang-btn");
@@ -571,6 +778,14 @@
     let lastStatus = null;
     const renderedClipKeys = new Set();
     let pollTimer = null;
+
+    // Восстанавливаем сохранённую громкость трека
+    const savedVol = window.localStorage.getItem(VOL_STORAGE_KEY);
+    if (savedVol !== null && !Number.isNaN(Number(savedVol))) {
+      const clamped = Math.max(0, Math.min(100, Math.round(Number(savedVol))));
+      bgmVolumeSlider.value = String(clamped);
+      bgmVolumeValue.textContent = `${clamped}%`;
+    }
 
     function detectInitialLang() {
       const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
@@ -582,6 +797,10 @@
 
     function t() {
       return I18N[currentLang] || I18N.uk;
+    }
+
+    function getSelectedVolumePercent() {
+      return Math.max(0, Math.min(100, Number.parseInt(bgmVolumeSlider.value, 10) || 0));
     }
 
     function formatTime(seconds) {
@@ -597,6 +816,28 @@
       return `${mb.toFixed(1)} ${t().sizeUnit}`;
     }
 
+    function updateBgmUI(status) {
+      const dict = t();
+      const vol = getSelectedVolumePercent();
+      const hasTrack = Boolean(status && status.bgm_filename);
+      const trackName = status && status.bgm_filename ? status.bgm_filename : "zemlya.mp3";
+      const isCustom = Boolean(status && status.bgm_is_custom);
+
+      if (hasTrack) {
+        bgmBadge.classList.add("active");
+        bgmText.textContent = dict.bgmActive(trackName, vol);
+        bgmDropzone.classList.add("has-track");
+        bgmDropTitle.textContent = dict.bgmDropLoaded(trackName);
+      } else {
+        bgmBadge.classList.remove("active");
+        bgmText.textContent = dict.bgmMissing;
+        bgmDropzone.classList.remove("has-track");
+        bgmDropTitle.textContent = dict.bgmDropTitle;
+      }
+      clearBgmBtn.classList.toggle("hidden", !isCustom);
+      clearBgmBtn.textContent = dict.bgmClear;
+    }
+
     function applyStaticTranslations() {
       const dict = t();
       document.documentElement.lang = currentLang;
@@ -606,13 +847,15 @@
       urlInput.placeholder = dict.urlPlaceholder;
       countField.title = dict.countTitle;
       countLabel.textContent = dict.countLabel;
+      bgmDropHint.textContent = dict.bgmDropHint;
+      volumeLabel.textContent = dict.volumeLabel;
+      subtitlesLabel.textContent = dict.subtitlesLabel;
       emptyHint.textContent = dict.emptyHint;
 
       for (const btn of langButtons) {
         btn.classList.toggle("active", btn.dataset.lang === currentLang);
       }
 
-      // Обновляем подписи на уже отрисованных карточках без перезагрузки <video>
       const cards = clipsGrid.querySelectorAll(".clip-card");
       for (const card of cards) {
         const idx = card.dataset.clipIndex;
@@ -629,13 +872,15 @@
       }
 
       if (lastStatus) {
-        updateBgmBadge(Boolean(lastStatus.bgm_enabled), lastStatus.bgm_volume_percent);
+        updateBgmUI(lastStatus);
         sliceBtnText.textContent = lastStatus.is_running ? dict.btnProcessing : dict.btnSlice;
         if (lastStatus.video_title) {
           videoTitle.textContent = dict.videoPrefix(lastStatus.video_title);
         }
       } else {
         bgmText.textContent = dict.bgmChecking;
+        bgmDropTitle.textContent = dict.bgmDropTitle;
+        clearBgmBtn.textContent = dict.bgmClear;
         sliceBtnText.textContent = dict.btnSlice;
         statusMessage.textContent = dict.idleStatus;
       }
@@ -701,17 +946,6 @@
       return card;
     }
 
-    function updateBgmBadge(bgmEnabled, volumePercent) {
-      const dict = t();
-      if (bgmEnabled) {
-        bgmBadge.classList.add("active");
-        bgmText.textContent = dict.bgmActive(volumePercent || 12);
-      } else {
-        bgmBadge.classList.remove("active");
-        bgmText.textContent = dict.bgmMissing;
-      }
-    }
-
     function computeProgressPercent(status) {
       if (status.state === "idle") return 0;
       if (status.state === "completed") return 100;
@@ -729,11 +963,19 @@
     function applyStatus(status) {
       lastStatus = status;
       const dict = t();
-      updateBgmBadge(Boolean(status.bgm_enabled), status.bgm_volume_percent);
+      updateBgmUI(status);
+
+      if (status.hw_accel) {
+        hwText.textContent = status.hw_accel;
+        hwBadge.classList.remove("hidden");
+      }
 
       const isRunning = Boolean(status.is_running);
       urlInput.disabled = isRunning;
       clipsCountInput.disabled = isRunning;
+      subtitlesCheckbox.disabled = isRunning;
+      bgmVolumeSlider.disabled = isRunning;
+      clearBgmBtn.disabled = isRunning;
       sliceBtn.disabled = isRunning;
       sliceBtn.classList.toggle("loading", isRunning);
       sliceBtnText.textContent = isRunning ? dict.btnProcessing : dict.btnSlice;
@@ -824,6 +1066,106 @@
       }
     }
 
+    async function uploadBgmFile(file) {
+      if (!file) return;
+      const dict = t();
+      bgmDropTitle.textContent = dict.bgmUploading;
+      try {
+        const response = await fetch(
+          `/api/bgm?lang=${encodeURIComponent(currentLang)}&filename=${encodeURIComponent(file.name)}`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/octet-stream",
+              "X-Filename": encodeURIComponent(file.name),
+            },
+            body: file,
+          }
+        );
+        const data = await response.json();
+        if (!response.ok) {
+          statusBox.classList.add("error");
+          statusMessage.textContent = data.error || dict.errBgmUpload;
+          updateBgmUI(lastStatus);
+          return;
+        }
+        applyStatus(data);
+      } catch (err) {
+        statusBox.classList.add("error");
+        statusMessage.textContent = dict.errBgmUpload;
+        updateBgmUI(lastStatus);
+      }
+    }
+
+    async function clearCustomBgm() {
+      try {
+        const response = await fetch(`/api/bgm?lang=${encodeURIComponent(currentLang)}`, {
+          method: "DELETE",
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        applyStatus(data);
+      } catch (err) {
+        console.error("Clear BGM error:", err);
+      }
+    }
+
+    // Не открываем диалог выбора файла при клике по ползунку громкости или кнопке удаления
+    bgmControls.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+
+    bgmDropzone.addEventListener("click", () => {
+      if (lastStatus && lastStatus.is_running) return;
+      bgmFileInput.click();
+    });
+
+    bgmDropzone.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (lastStatus && lastStatus.is_running) return;
+        bgmFileInput.click();
+      }
+    });
+
+    bgmDropzone.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      bgmDropzone.classList.add("drag-over");
+    });
+
+    bgmDropzone.addEventListener("dragleave", () => {
+      bgmDropzone.classList.remove("drag-over");
+    });
+
+    bgmDropzone.addEventListener("drop", (event) => {
+      event.preventDefault();
+      bgmDropzone.classList.remove("drag-over");
+      if (lastStatus && lastStatus.is_running) return;
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (files && files.length > 0) {
+        uploadBgmFile(files[0]);
+      }
+    });
+
+    bgmFileInput.addEventListener("change", () => {
+      if (bgmFileInput.files && bgmFileInput.files.length > 0) {
+        uploadBgmFile(bgmFileInput.files[0]);
+        bgmFileInput.value = "";
+      }
+    });
+
+    bgmVolumeSlider.addEventListener("input", () => {
+      const vol = getSelectedVolumePercent();
+      bgmVolumeValue.textContent = `${vol}%`;
+      window.localStorage.setItem(VOL_STORAGE_KEY, String(vol));
+      updateBgmUI(lastStatus);
+    });
+
+    clearBgmBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      clearCustomBgm();
+    });
+
     for (const btn of langButtons) {
       btn.addEventListener("click", () => {
         setLanguage(btn.dataset.lang);
@@ -835,6 +1177,7 @@
       const dict = t();
       const url = urlInput.value.trim();
       const clipsCount = Number.parseInt(clipsCountInput.value, 10);
+      const bgmVolumePercent = getSelectedVolumePercent();
       if (!url) return;
 
       if (!Number.isInteger(clipsCount) || clipsCount < 1) {
@@ -852,7 +1195,13 @@
         const response = await fetch("/api/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, clips_count: clipsCount, lang: currentLang }),
+          body: JSON.stringify({
+            url,
+            clips_count: clipsCount,
+            lang: currentLang,
+            subtitles: subtitlesCheckbox.checked,
+            bgm_volume_percent: bgmVolumePercent,
+          }),
         });
         const data = await response.json();
         if (!response.ok) {

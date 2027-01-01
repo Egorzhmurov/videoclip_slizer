@@ -35,6 +35,8 @@ class DownloadedVideo:
     title: str
     video_id: str
     duration: float | None = None
+    subtitle_path: Path | None = None
+    language: str | None = None
 
 
 class VideoDownloader:
@@ -83,6 +85,7 @@ class VideoDownloader:
         job_id: str,
         on_progress: ProgressCallback | None = None,
         lang: str = DEFAULT_LANGUAGE,
+        download_subtitles: bool = True,
     ) -> DownloadedVideo:
         """Скачивает видео в отдельную временную папку задания."""
         valid_url = self.validate_url(url, lang=lang)
@@ -92,9 +95,31 @@ class VideoDownloader:
         try:
             import yt_dlp  # type: ignore[import-not-found]
         except ImportError:
-            return self._download_via_cli(valid_url, job_dir, on_progress, lang=lang)
+            video = self._download_via_cli(valid_url, job_dir, on_progress, lang=lang)
+            if download_subtitles:
+                sub_path = self._download_subtitles_cli(valid_url, job_dir, video.language)
+                return DownloadedVideo(
+                    file_path=video.file_path,
+                    title=video.title,
+                    video_id=video.video_id,
+                    duration=video.duration,
+                    subtitle_path=sub_path,
+                    language=video.language,
+                )
+            return video
 
-        return self._download_via_module(yt_dlp, valid_url, job_dir, on_progress, lang=lang)
+        video = self._download_via_module(yt_dlp, valid_url, job_dir, on_progress, lang=lang)
+        if download_subtitles:
+            sub_path = self._download_subtitles_module(yt_dlp, valid_url, job_dir, video.language)
+            return DownloadedVideo(
+                file_path=video.file_path,
+                title=video.title,
+                video_id=video.video_id,
+                duration=video.duration,
+                subtitle_path=sub_path,
+                language=video.language,
+            )
+        return video
 
     def _download_via_module(
         self,
@@ -147,6 +172,7 @@ class VideoDownloader:
             title=str(info.get("title") or "YouTube Video"),
             video_id=str(info.get("id") or "video"),
             duration=float(info["duration"]) if info.get("duration") else None,
+            language=str(info.get("language") or "") or None,
         )
 
     def _download_via_cli(
@@ -212,6 +238,7 @@ class VideoDownloader:
         title = "YouTube Video"
         video_id = "video"
         duration: float | None = None
+        language: str | None = None
         if info_path.is_file():
             try:
                 info = json.loads(info_path.read_text(encoding="utf-8"))
@@ -219,6 +246,8 @@ class VideoDownloader:
                 video_id = str(info.get("id") or video_id)
                 if info.get("duration"):
                     duration = float(info["duration"])
+                if info.get("language"):
+                    language = str(info["language"])
             except (OSError, ValueError, TypeError):
                 pass
 
@@ -228,7 +257,107 @@ class VideoDownloader:
             title=title,
             video_id=video_id,
             duration=duration,
+            language=language,
         )
+
+    def _preferred_sub_langs(self, video_lang: str | None) -> list[str]:
+        langs: list[str] = []
+        if video_lang:
+            clean = video_lang.strip()
+            if clean:
+                langs.append(clean)
+                base = clean.split("-")[0]
+                if base and base != clean:
+                    langs.append(base)
+        for fallback in ("uk", "en", "ru"):
+            if fallback not in langs:
+                langs.append(fallback)
+        return langs
+
+    def _download_subtitles_module(
+        self,
+        yt_dlp_module: object,
+        url: str,
+        job_dir: Path,
+        video_lang: str | None,
+    ) -> Path | None:
+        YoutubeDL = getattr(yt_dlp_module, "YoutubeDL")
+        sub_langs = self._preferred_sub_langs(video_lang)
+        # Пробуем по одному языку по приоритету, чтобы не словить HTTP 429 от YouTube
+        for lang_code in sub_langs:
+            opts: dict = {
+                "skip_download": True,
+                "writesubtitles": True,
+                "writeautomaticsub": True,
+                "subtitlesformat": "vtt/srt/best",
+                "subtitleslangs": [lang_code],
+                "outtmpl": str(job_dir / "subs.%(ext)s"),
+                "noplaylist": True,
+                "quiet": True,
+                "no_warnings": True,
+                "ignoreerrors": True,
+            }
+            try:
+                with YoutubeDL(opts) as ydl:
+                    ydl.download([url])
+            except Exception:  # noqa: BLE001
+                continue
+            found = self._find_subtitle_file(job_dir)
+            if found is not None:
+                return found
+        return None
+
+    def _download_subtitles_cli(
+        self,
+        url: str,
+        job_dir: Path,
+        video_lang: str | None,
+    ) -> Path | None:
+        yt_dlp_bin = shutil.which("yt-dlp")
+        if not yt_dlp_bin:
+            return None
+        for lang_code in self._preferred_sub_langs(video_lang):
+            cmd = [
+                yt_dlp_bin,
+                "--no-playlist",
+                "--skip-download",
+                "--write-subs",
+                "--write-auto-subs",
+                "--sub-format",
+                "vtt/srt/best",
+                "--sub-langs",
+                lang_code,
+                "-o",
+                str(job_dir / "subs.%(ext)s"),
+                url,
+            ]
+            try:
+                subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                continue
+            found = self._find_subtitle_file(job_dir)
+            if found is not None:
+                return found
+        return None
+
+    @staticmethod
+    def _find_subtitle_file(job_dir: Path) -> Path | None:
+        sub_exts = {".vtt", ".srt"}
+        candidates = [
+            path
+            for path in job_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in sub_exts and path.stat().st_size > 20
+        ]
+        if not candidates:
+            return None
+        # Предпочитаем .vtt (обычно содержит пословные таймкоды)
+        candidates.sort(key=lambda p: (0 if p.suffix.lower() == ".vtt" else 1, -p.stat().st_size))
+        return candidates[0]
 
     @staticmethod
     def _find_downloaded_file(job_dir: Path, lang: str = DEFAULT_LANGUAGE) -> Path:
