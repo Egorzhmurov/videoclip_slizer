@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="uk">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YouTube → Шортсы</title>
+  <title>YouTube → Шортси</title>
   <style>
     :root {
       --bg: #0e1015;
@@ -31,13 +31,49 @@
       background: radial-gradient(circle at top, #181c28 0%, var(--bg) 55%);
       color: var(--text);
       min-height: 100vh;
-      padding: 32px 20px 64px;
+      padding: 24px 20px 64px;
       line-height: 1.45;
     }
 
     .container {
       max-width: 1200px;
       margin: 0 auto;
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 12px;
+    }
+
+    .lang-switcher {
+      display: inline-flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.18s, color 0.18s;
+    }
+
+    .lang-btn:hover {
+      color: var(--text);
+    }
+
+    .lang-btn.active {
+      background: var(--accent);
+      color: #fff;
     }
 
     header {
@@ -393,12 +429,19 @@
 </head>
 <body>
   <div class="container">
+    <div class="top-bar">
+      <div class="lang-switcher" role="group" aria-label="Language">
+        <button type="button" class="lang-btn" data-lang="uk">UA</button>
+        <button type="button" class="lang-btn" data-lang="en">EN</button>
+      </div>
+    </div>
+
     <header>
-      <h1>YouTube → Шортсы</h1>
-      <p class="subtitle">Вертикальная нарезка 9:16 с предпросмотром и скачиванием по мере готовности</p>
+      <h1 id="pageHeading">YouTube → Шортси</h1>
+      <p id="pageSubtitle" class="subtitle">Вертикальна нарізка 9:16 з попереднім переглядом і завантаженням по мірі готовності</p>
       <div id="bgmBadge" class="bgm-badge">
         <span class="bgm-dot"></span>
-        <span id="bgmText">Проверка фонового трека zemlya.mp3...</span>
+        <span id="bgmText">Перевірка фонового треку zemlya.mp3...</span>
       </div>
     </header>
 
@@ -408,12 +451,12 @@
           id="urlInput"
           class="url-input"
           type="url"
-          placeholder="Вставьте ссылку на YouTube (например, https://www.youtube.com/watch?v=...)"
+          placeholder="Вставте посилання на YouTube (наприклад, https://www.youtube.com/watch?v=...)"
           autocomplete="off"
           required
         />
-        <label class="count-field" for="clipsCountInput" title="Сколько вертикальных клипов нарезать">
-          <span class="count-label">Клипов:</span>
+        <label id="countField" class="count-field" for="clipsCountInput" title="Скільки вертикальних кліпів нарізати">
+          <span id="countLabel" class="count-label">Кліпів:</span>
           <input
             id="clipsCountInput"
             class="count-input"
@@ -427,14 +470,14 @@
         </label>
         <button id="sliceBtn" class="submit-btn" type="submit">
           <span class="spinner" aria-hidden="true"></span>
-          <span id="sliceBtnText">Нарезать</span>
+          <span id="sliceBtnText">Нарізати</span>
         </button>
       </form>
     </section>
 
     <section id="statusBox" class="status-box">
       <div class="status-top">
-        <div id="statusMessage" class="status-message">Вставьте ссылку на YouTube и нажмите «Нарезать».</div>
+        <div id="statusMessage" class="status-message">Вставте посилання на YouTube і натисніть «Нарізати».</div>
         <div id="statusCounter" class="status-counter"></div>
       </div>
       <div id="videoTitle" class="video-title hidden"></div>
@@ -444,15 +487,71 @@
     </section>
 
     <div id="emptyHint" class="empty-hint">
-      Готовые вертикальные клипы (9:16) появятся здесь автоматически по мере нарезки.
+      Готові вертикальні кліпи (9:16) з'являться тут автоматично в міру нарізки.
     </div>
 
     <main id="clipsGrid" class="clips-grid"></main>
   </div>
 
   <script>
+    const I18N = {
+      uk: {
+        pageTitle: "YouTube → Шортси",
+        heading: "YouTube → Шортси",
+        subtitle: "Вертикальна нарізка 9:16 з попереднім переглядом і завантаженням по мірі готовності",
+        bgmChecking: "Перевірка фонового треку zemlya.mp3...",
+        bgmActive: (v) => `Фоновий трек zemlya.mp3 активний (${v}%)`,
+        bgmMissing: "Фоновий трек zemlya.mp3 не знайдено в корені (без фонової музики)",
+        urlPlaceholder: "Вставте посилання на YouTube (наприклад, https://www.youtube.com/watch?v=...)",
+        countTitle: "Скільки вертикальних кліпів нарізати",
+        countLabel: "Кліпів:",
+        btnSlice: "Нарізати",
+        btnStarting: "Запуск...",
+        btnProcessing: "Обробка...",
+        idleStatus: "Вставте посилання на YouTube і натисніть «Нарізати».",
+        emptyHint: "Готові вертикальні кліпи (9:16) з'являться тут автоматично в міру нарізки.",
+        videoPrefix: (t) => `Відео: ${t}`,
+        clipTitle: (n) => `Шортс #${n}`,
+        download: "Завантажити",
+        downloadWithSize: (s) => `Завантажити (${s})`,
+        sizeUnit: "МБ",
+        errInvalidCount: "Вкажіть коректну кількість кліпів (мінімум 1).",
+        errStartFailed: "Не вдалося запустити обробку.",
+        errConnection: "Помилка з'єднання з локальним сервером.",
+      },
+      en: {
+        pageTitle: "YouTube → Shorts",
+        heading: "YouTube → Shorts",
+        subtitle: "Vertical 9:16 slicing with live preview and download as clips complete",
+        bgmChecking: "Checking background track zemlya.mp3...",
+        bgmActive: (v) => `Background track zemlya.mp3 active (${v}%)`,
+        bgmMissing: "Background track zemlya.mp3 not found in root (no background music)",
+        urlPlaceholder: "Paste a YouTube link (e.g., https://www.youtube.com/watch?v=...)",
+        countTitle: "How many vertical clips to slice",
+        countLabel: "Clips:",
+        btnSlice: "Slice",
+        btnStarting: "Starting...",
+        btnProcessing: "Processing...",
+        idleStatus: "Paste a YouTube link and click «Slice».",
+        emptyHint: "Ready vertical clips (9:16) will appear here automatically as they are sliced.",
+        videoPrefix: (t) => `Video: ${t}`,
+        clipTitle: (n) => `Short #${n}`,
+        download: "Download",
+        downloadWithSize: (s) => `Download (${s})`,
+        sizeUnit: "MB",
+        errInvalidCount: "Please enter a valid number of clips (minimum 1).",
+        errStartFailed: "Failed to start processing.",
+        errConnection: "Connection error with the local server.",
+      },
+    };
+
+    const LANG_STORAGE_KEY = "shorts_app_lang";
+    const pageHeading = document.getElementById("pageHeading");
+    const pageSubtitle = document.getElementById("pageSubtitle");
     const sliceForm = document.getElementById("sliceForm");
     const urlInput = document.getElementById("urlInput");
+    const countField = document.getElementById("countField");
+    const countLabel = document.getElementById("countLabel");
     const clipsCountInput = document.getElementById("clipsCountInput");
     const sliceBtn = document.getElementById("sliceBtn");
     const sliceBtnText = document.getElementById("sliceBtnText");
@@ -465,10 +564,25 @@
     const bgmText = document.getElementById("bgmText");
     const clipsGrid = document.getElementById("clipsGrid");
     const emptyHint = document.getElementById("emptyHint");
+    const langButtons = document.querySelectorAll(".lang-btn");
 
+    let currentLang = detectInitialLang();
     let currentJobId = null;
+    let lastStatus = null;
     const renderedClipKeys = new Set();
     let pollTimer = null;
+
+    function detectInitialLang() {
+      const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved && I18N[saved]) return saved;
+      const browserLang = (navigator.language || "uk").toLowerCase();
+      if (browserLang.startsWith("en")) return "en";
+      return "uk";
+    }
+
+    function t() {
+      return I18N[currentLang] || I18N.uk;
+    }
 
     function formatTime(seconds) {
       const total = Math.max(0, Math.floor(seconds));
@@ -480,12 +594,67 @@
     function formatSize(bytes) {
       if (!bytes || bytes <= 0) return "";
       const mb = bytes / (1024 * 1024);
-      return `${mb.toFixed(1)} МБ`;
+      return `${mb.toFixed(1)} ${t().sizeUnit}`;
+    }
+
+    function applyStaticTranslations() {
+      const dict = t();
+      document.documentElement.lang = currentLang;
+      document.title = dict.pageTitle;
+      pageHeading.textContent = dict.heading;
+      pageSubtitle.textContent = dict.subtitle;
+      urlInput.placeholder = dict.urlPlaceholder;
+      countField.title = dict.countTitle;
+      countLabel.textContent = dict.countLabel;
+      emptyHint.textContent = dict.emptyHint;
+
+      for (const btn of langButtons) {
+        btn.classList.toggle("active", btn.dataset.lang === currentLang);
+      }
+
+      // Обновляем подписи на уже отрисованных карточках без перезагрузки <video>
+      const cards = clipsGrid.querySelectorAll(".clip-card");
+      for (const card of cards) {
+        const idx = card.dataset.clipIndex;
+        const sizeBytes = Number(card.dataset.sizeBytes || 0);
+        const titleEl = card.querySelector(".clip-title");
+        const downloadEl = card.querySelector(".download-btn");
+        if (titleEl && idx) {
+          titleEl.textContent = dict.clipTitle(String(idx).padStart(2, "0"));
+        }
+        if (downloadEl) {
+          const sizeText = formatSize(sizeBytes);
+          downloadEl.textContent = sizeText ? dict.downloadWithSize(sizeText) : dict.download;
+        }
+      }
+
+      if (lastStatus) {
+        updateBgmBadge(Boolean(lastStatus.bgm_enabled), lastStatus.bgm_volume_percent);
+        sliceBtnText.textContent = lastStatus.is_running ? dict.btnProcessing : dict.btnSlice;
+        if (lastStatus.video_title) {
+          videoTitle.textContent = dict.videoPrefix(lastStatus.video_title);
+        }
+      } else {
+        bgmText.textContent = dict.bgmChecking;
+        sliceBtnText.textContent = dict.btnSlice;
+        statusMessage.textContent = dict.idleStatus;
+      }
+    }
+
+    function setLanguage(lang) {
+      if (!I18N[lang]) return;
+      currentLang = lang;
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+      applyStaticTranslations();
+      fetchStatus();
     }
 
     function createClipCard(clip) {
+      const dict = t();
       const card = document.createElement("article");
       card.className = "clip-card";
+      card.dataset.clipIndex = String(clip.index);
+      card.dataset.sizeBytes = String(clip.size_bytes || 0);
 
       const endSec = clip.start_sec + clip.duration_sec;
       const timeRange = `${formatTime(clip.start_sec)} – ${formatTime(endSec)}`;
@@ -509,7 +678,7 @@
 
       const title = document.createElement("span");
       title.className = "clip-title";
-      title.textContent = `Шортс #${String(clip.index).padStart(2, "0")}`;
+      title.textContent = dict.clipTitle(String(clip.index).padStart(2, "0"));
 
       const time = document.createElement("span");
       time.className = "clip-time";
@@ -522,7 +691,7 @@
       downloadBtn.className = "download-btn";
       downloadBtn.href = clip.download_url;
       downloadBtn.download = clip.filename;
-      downloadBtn.textContent = sizeText ? `Скачать (${sizeText})` : "Скачать";
+      downloadBtn.textContent = sizeText ? dict.downloadWithSize(sizeText) : dict.download;
 
       footer.appendChild(meta);
       footer.appendChild(downloadBtn);
@@ -533,12 +702,13 @@
     }
 
     function updateBgmBadge(bgmEnabled, volumePercent) {
+      const dict = t();
       if (bgmEnabled) {
         bgmBadge.classList.add("active");
-        bgmText.textContent = `Фоновый трек zemlya.mp3 активен (${volumePercent || 12}%)`;
+        bgmText.textContent = dict.bgmActive(volumePercent || 12);
       } else {
         bgmBadge.classList.remove("active");
-        bgmText.textContent = "Фоновый трек zemlya.mp3 не найден в корне (без фоновой музыки)";
+        bgmText.textContent = dict.bgmMissing;
       }
     }
 
@@ -546,7 +716,6 @@
       if (status.state === "idle") return 0;
       if (status.state === "completed") return 100;
       if (status.state === "downloading") {
-        // 0..25% шкалы отводим под скачивание
         return Math.max(4, Math.min(25, (status.download_progress || 0) * 0.25));
       }
       if (status.state === "cutting") {
@@ -558,6 +727,8 @@
     }
 
     function applyStatus(status) {
+      lastStatus = status;
+      const dict = t();
       updateBgmBadge(Boolean(status.bgm_enabled), status.bgm_volume_percent);
 
       const isRunning = Boolean(status.is_running);
@@ -565,7 +736,7 @@
       clipsCountInput.disabled = isRunning;
       sliceBtn.disabled = isRunning;
       sliceBtn.classList.toggle("loading", isRunning);
-      sliceBtnText.textContent = isRunning ? "Обработка..." : "Нарезать";
+      sliceBtnText.textContent = isRunning ? dict.btnProcessing : dict.btnSlice;
 
       if (status.min_clips_count) clipsCountInput.min = String(status.min_clips_count);
       if (status.max_clips_count) clipsCountInput.max = String(status.max_clips_count);
@@ -577,10 +748,10 @@
         statusBox.classList.add("completed");
       }
 
-      statusMessage.textContent = status.message || "";
+      statusMessage.textContent = status.message || dict.idleStatus;
 
       if (status.video_title) {
-        videoTitle.textContent = `Видео: ${status.video_title}`;
+        videoTitle.textContent = dict.videoPrefix(status.video_title);
         videoTitle.classList.remove("hidden");
       } else {
         videoTitle.classList.add("hidden");
@@ -596,7 +767,6 @@
 
       progressBar.style.width = `${computeProgressPercent(status)}%`;
 
-      // Сбрасываем сетку только при запуске нового задания
       if (status.job_id !== currentJobId) {
         currentJobId = status.job_id;
         renderedClipKeys.clear();
@@ -635,58 +805,67 @@
 
     async function fetchStatus() {
       try {
-        const response = await fetch("/api/status", { cache: "no-store" });
+        const response = await fetch(`/api/status?lang=${encodeURIComponent(currentLang)}`, {
+          cache: "no-store",
+        });
         if (!response.ok) return;
         const data = await response.json();
         applyStatus(data);
       } catch (err) {
-        console.error("Ошибка опроса статуса:", err);
+        console.error("Status polling error:", err);
       }
+    }
+
+    for (const btn of langButtons) {
+      btn.addEventListener("click", () => {
+        setLanguage(btn.dataset.lang);
+      });
     }
 
     sliceForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      const dict = t();
       const url = urlInput.value.trim();
       const clipsCount = Number.parseInt(clipsCountInput.value, 10);
       if (!url) return;
 
       if (!Number.isInteger(clipsCount) || clipsCount < 1) {
         statusBox.classList.add("error");
-        statusMessage.textContent = "Укажите корректное количество клипов (минимум 1).";
+        statusMessage.textContent = dict.errInvalidCount;
         return;
       }
 
       sliceBtn.disabled = true;
       sliceBtn.classList.add("loading");
-      sliceBtnText.textContent = "Запуск...";
+      sliceBtnText.textContent = dict.btnStarting;
       statusBox.classList.remove("error", "completed");
 
       try {
         const response = await fetch("/api/process", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, clips_count: clipsCount }),
+          body: JSON.stringify({ url, clips_count: clipsCount, lang: currentLang }),
         });
         const data = await response.json();
         if (!response.ok) {
           statusBox.classList.add("error");
-          statusMessage.textContent = data.error || "Не удалось запустить обработку.";
+          statusMessage.textContent = data.error || dict.errStartFailed;
           sliceBtn.disabled = false;
           sliceBtn.classList.remove("loading");
-          sliceBtnText.textContent = "Нарезать";
+          sliceBtnText.textContent = dict.btnSlice;
           return;
         }
         applyStatus(data);
       } catch (err) {
         statusBox.classList.add("error");
-        statusMessage.textContent = "Ошибка соединения с локальным сервером.";
+        statusMessage.textContent = dict.errConnection;
         sliceBtn.disabled = false;
         sliceBtn.classList.remove("loading");
-        sliceBtnText.textContent = "Нарезать";
+        sliceBtnText.textContent = dict.btnSlice;
       }
     });
 
-    // Загружаем текущее состояние при открытии страницы
+    applyStaticTranslations();
     fetchStatus();
   </script>
 </body>

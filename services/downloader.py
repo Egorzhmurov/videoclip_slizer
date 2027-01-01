@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-ProgressCallback = Callable[[float, str], None]
+from i18n import DEFAULT_LANGUAGE, LocalizedRuntimeError, LocalizedValueError
+
+ProgressCallback = Callable[[float, str, dict[str, object]], None]
 
 ALLOWED_YOUTUBE_HOSTS = {
     "youtube.com",
@@ -42,19 +44,19 @@ class VideoDownloader:
         self._temp_dir = temp_dir
 
     @staticmethod
-    def validate_url(url: str) -> str:
+    def validate_url(url: str, lang: str = DEFAULT_LANGUAGE) -> str:
         """Проверяет, что передана корректная ссылка на YouTube."""
         cleaned = url.strip()
         if not cleaned:
-            raise ValueError("Введите ссылку на видео YouTube.")
+            raise LocalizedValueError("err_url_empty", lang=lang)
 
         parsed = urlparse(cleaned)
         if parsed.scheme not in {"http", "https"}:
-            raise ValueError("Ссылка должна начинаться с http:// или https://.")
+            raise LocalizedValueError("err_url_scheme", lang=lang)
 
         host = (parsed.hostname or "").lower()
         if host not in ALLOWED_YOUTUBE_HOSTS:
-            raise ValueError("Поддерживаются только ссылки на YouTube (youtube.com или youtu.be).")
+            raise LocalizedValueError("err_url_youtube_only", lang=lang)
 
         return cleaned
 
@@ -63,18 +65,19 @@ class VideoDownloader:
         url: str,
         job_id: str,
         on_progress: ProgressCallback | None = None,
+        lang: str = DEFAULT_LANGUAGE,
     ) -> DownloadedVideo:
         """Скачивает видео в отдельную временную папку задания."""
-        valid_url = self.validate_url(url)
+        valid_url = self.validate_url(url, lang=lang)
         job_dir = self._temp_dir / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
 
         try:
             import yt_dlp  # type: ignore[import-not-found]
         except ImportError:
-            return self._download_via_cli(valid_url, job_dir, on_progress)
+            return self._download_via_cli(valid_url, job_dir, on_progress, lang=lang)
 
-        return self._download_via_module(yt_dlp, valid_url, job_dir, on_progress)
+        return self._download_via_module(yt_dlp, valid_url, job_dir, on_progress, lang=lang)
 
     def _download_via_module(
         self,
@@ -82,6 +85,7 @@ class VideoDownloader:
         url: str,
         job_dir: Path,
         on_progress: ProgressCallback | None,
+        lang: str = DEFAULT_LANGUAGE,
     ) -> DownloadedVideo:
         output_template = str(job_dir / "source.%(ext)s")
         ffmpeg_bin = shutil.which("ffmpeg")
@@ -95,9 +99,9 @@ class VideoDownloader:
                 downloaded = data.get("downloaded_bytes") or 0
                 percent = (downloaded / total * 100.0) if total else 0.0
                 percent = max(0.0, min(100.0, percent))
-                on_progress(percent, f"Скачивание видео: {percent:.0f}%")
+                on_progress(percent, "status_downloading", {"percent": f"{percent:.0f}"})
             elif status == "finished":
-                on_progress(100.0, "Объединение видео и аудио...")
+                on_progress(100.0, "status_merging", {})
 
         ydl_opts: dict = {
             "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
@@ -116,9 +120,9 @@ class VideoDownloader:
             info = ydl.extract_info(url, download=True)
 
         if not info:
-            raise RuntimeError("Не удалось получить информацию о видео с YouTube.")
+            raise LocalizedRuntimeError("err_yt_dlp_info", lang=lang)
 
-        file_path = self._find_downloaded_file(job_dir)
+        file_path = self._find_downloaded_file(job_dir, lang=lang)
         return DownloadedVideo(
             file_path=file_path,
             title=str(info.get("title") or "YouTube Video"),
@@ -131,12 +135,11 @@ class VideoDownloader:
         url: str,
         job_dir: Path,
         on_progress: ProgressCallback | None,
+        lang: str = DEFAULT_LANGUAGE,
     ) -> DownloadedVideo:
         yt_dlp_bin = shutil.which("yt-dlp")
         if not yt_dlp_bin:
-            raise RuntimeError(
-                "Не найден yt-dlp. Установите зависимости командой: pip install -r requirements.txt"
-            )
+            raise LocalizedRuntimeError("err_yt_dlp_missing", lang=lang)
 
         output_template = str(job_dir / "source.%(ext)s")
         info_path = job_dir / "source.info.json"
@@ -173,15 +176,15 @@ class VideoDownloader:
                 match = _PERCENT_RE.search(line)
                 if match:
                     percent = max(0.0, min(100.0, float(match.group(1))))
-                    on_progress(percent, f"Скачивание видео: {percent:.0f}%")
+                    on_progress(percent, "status_downloading", {"percent": f"{percent:.0f}"})
 
         return_code = process.wait()
         if return_code != 0:
-            tail = output_lines[-1] if output_lines else "Неизвестная ошибка yt-dlp"
-            raise RuntimeError(f"Ошибка yt-dlp при скачивании видео: {tail}")
+            tail = output_lines[-1] if output_lines else "yt-dlp failed"
+            raise LocalizedRuntimeError("err_yt_dlp_failed", lang=lang, detail=tail)
 
         if on_progress:
-            on_progress(100.0, "Видео успешно скачано")
+            on_progress(100.0, "status_downloaded", {})
 
         title = "YouTube Video"
         video_id = "video"
@@ -196,7 +199,7 @@ class VideoDownloader:
             except (OSError, ValueError, TypeError):
                 pass
 
-        file_path = self._find_downloaded_file(job_dir)
+        file_path = self._find_downloaded_file(job_dir, lang=lang)
         return DownloadedVideo(
             file_path=file_path,
             title=title,
@@ -205,7 +208,7 @@ class VideoDownloader:
         )
 
     @staticmethod
-    def _find_downloaded_file(job_dir: Path) -> Path:
+    def _find_downloaded_file(job_dir: Path, lang: str = DEFAULT_LANGUAGE) -> Path:
         video_extensions = {".mp4", ".mkv", ".webm", ".mov"}
         candidates = [
             path
@@ -213,7 +216,6 @@ class VideoDownloader:
             if path.is_file() and path.suffix.lower() in video_extensions
         ]
         if not candidates:
-            raise RuntimeError("Скачанный видеофайл не найден во временной папке.")
-        # Выбираем самый крупный файл (основное объединённое видео)
+            raise LocalizedRuntimeError("err_downloaded_not_found", lang=lang)
         candidates.sort(key=lambda p: p.stat().st_size, reverse=True)
         return candidates[0]

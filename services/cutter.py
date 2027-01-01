@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from config import AppConfig
+from i18n import DEFAULT_LANGUAGE, LocalizedRuntimeError
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,7 @@ class ShortsCutter:
         self._ffmpeg = shutil.which("ffmpeg")
         self._ffprobe = shutil.which("ffprobe")
 
-    def ensure_tools_available(self) -> None:
+    def ensure_tools_available(self, lang: str = DEFAULT_LANGUAGE) -> None:
         """Проверяет доступность ffmpeg и ffprobe в системе."""
         self._ffmpeg = self._ffmpeg or shutil.which("ffmpeg")
         self._ffprobe = self._ffprobe or shutil.which("ffprobe")
@@ -49,14 +50,11 @@ class ShortsCutter:
         if not self._ffprobe:
             missing.append("ffprobe")
         if missing:
-            raise RuntimeError(
-                f"Не найдены системные утилиты: {', '.join(missing)}. "
-                "Установите FFmpeg и добавьте его в PATH."
-            )
+            raise LocalizedRuntimeError("err_tools_missing", lang=lang, missing=", ".join(missing))
 
-    def probe_video(self, video_path: Path) -> VideoInfo:
+    def probe_video(self, video_path: Path, lang: str = DEFAULT_LANGUAGE) -> VideoInfo:
         """Считывает длительность, разрешение и наличие аудиодорожки через ffprobe."""
-        self.ensure_tools_available()
+        self.ensure_tools_available(lang=lang)
         assert self._ffprobe is not None
 
         cmd = [
@@ -78,17 +76,21 @@ class ShortsCutter:
             check=False,
         )
         if result.returncode != 0:
-            raise RuntimeError(f"Ошибка ffprobe: {result.stderr.strip() or 'не удалось прочитать видео'}")
+            raise LocalizedRuntimeError(
+                "err_ffprobe_failed",
+                lang=lang,
+                detail=result.stderr.strip() or "ffprobe failed",
+            )
 
         try:
             payload = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
-            raise RuntimeError("ffprobe вернул некорректный JSON.") from exc
+            raise LocalizedRuntimeError("err_ffprobe_json", lang=lang) from exc
 
         streams = payload.get("streams", [])
         video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
         if not video_stream:
-            raise RuntimeError("В скачанном файле не найден видеопоток.")
+            raise LocalizedRuntimeError("err_no_video_stream", lang=lang)
 
         has_audio = any(s.get("codec_type") == "audio" for s in streams)
 
@@ -96,10 +98,10 @@ class ShortsCutter:
         try:
             duration = float(raw_duration)
         except (TypeError, ValueError) as exc:
-            raise RuntimeError("Не удалось определить длительность видео.") from exc
+            raise LocalizedRuntimeError("err_no_duration", lang=lang) from exc
 
         if duration <= 0:
-            raise RuntimeError("Длительность видео должна быть больше 0 секунд.")
+            raise LocalizedRuntimeError("err_duration_positive", lang=lang)
 
         return VideoInfo(
             duration=duration,
@@ -148,9 +150,10 @@ class ShortsCutter:
         output_path: Path,
         has_audio: bool,
         bgm_path: Path | None = None,
+        lang: str = DEFAULT_LANGUAGE,
     ) -> Path:
         """Нарезает один вертикальный клип (9:16) и при наличии подмешивает фоновый трек."""
-        self.ensure_tools_available()
+        self.ensure_tools_available(lang=lang)
         assert self._ffmpeg is not None
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -177,8 +180,13 @@ class ShortsCutter:
             if temp_output.exists():
                 temp_output.unlink(missing_ok=True)
             err_lines = [line for line in result.stderr.splitlines() if line.strip()]
-            err_msg = err_lines[-1] if err_lines else "неизвестная ошибка ffmpeg"
-            raise RuntimeError(f"Ошибка ffmpeg на клипе #{segment.index}: {err_msg}")
+            err_msg = err_lines[-1] if err_lines else "ffmpeg error"
+            raise LocalizedRuntimeError(
+                "err_ffmpeg_failed",
+                lang=lang,
+                index=segment.index,
+                detail=err_msg,
+            )
 
         os.replace(temp_output, output_path)
         return output_path
