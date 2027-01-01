@@ -248,14 +248,17 @@ def main() -> None:
                 # Если Edge/Chrome передал окно фоновому процессу (Startup Boost), ждём пока окно
                 # шлёт heartbeat; через 12 секунд после закрытия окна автоматически завершаем сервер.
                 if time.monotonic() - launch_t0 < 2.5:
-                    grace_deadline = time.monotonic() + 20.0
+                    # Если Edge/Chrome передал окно фоновому процессу (Startup Boost), даём щедрый
+                    # таймаут (10 минут без активности), чтобы сервер не закрывался во время выбора файла
+                    # в Проводнике или при свёрнутом окне.
+                    grace_deadline = time.monotonic() + 120.0
                     while server_thread.is_alive():
-                        time.sleep(1.0)
+                        time.sleep(2.0)
                         now = time.monotonic()
                         is_busy = server.processor.get_status().get("is_running", False)
                         if is_busy:
                             continue
-                        if server.had_client_connection and (now - server.last_client_activity) > 12.0:
+                        if server.had_client_connection and (now - server.last_client_activity) > 600.0:
                             break
                         if not server.had_client_connection and now > grace_deadline:
                             break

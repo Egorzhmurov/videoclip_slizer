@@ -358,6 +358,24 @@
       border-color: var(--error);
     }
 
+    .browse-bgm-btn {
+      border: 1px solid var(--border);
+      background: var(--surface-hover);
+      color: var(--text);
+      font-size: 0.82rem;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .browse-bgm-btn:hover {
+      background: #272d3c;
+      border-color: var(--accent);
+    }
+
     .subtitles-toggle {
       display: flex;
       align-items: center;
@@ -665,13 +683,14 @@
       </form>
 
       <div class="options-row">
+        <input id="bgmFileInput" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,audio/*" class="hidden" />
         <div id="bgmDropzone" class="bgm-dropzone" role="button" tabindex="0">
-          <input id="bgmFileInput" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,audio/*" class="hidden" />
           <div class="bgm-drop-left">
             <span id="bgmDropTitle" class="bgm-drop-title">Перетягніть аудіотрек сюди або натисніть для вибору</span>
             <span id="bgmDropHint" class="bgm-drop-hint">MP3, WAV, M4A, OGG, FLAC — застосується до всіх кліпів</span>
           </div>
           <div class="bgm-controls" id="bgmControls">
+            <label id="browseBgmBtn" for="bgmFileInput" class="browse-bgm-btn">Обрати файл</label>
             <div class="volume-control">
               <span id="volumeLabel" class="volume-label">Гучність:</span>
               <input id="bgmVolumeSlider" class="volume-slider" type="range" min="0" max="100" step="1" value="12" />
@@ -724,6 +743,7 @@
         bgmDropLoaded: (name) => `Фоновий трек: ${name}`,
         bgmDropHint: "MP3, WAV, M4A, OGG, FLAC — застосується до всіх кліпів",
         bgmUploading: "Завантаження треку...",
+        bgmBrowse: "Обрати файл",
         bgmClear: "Прибрати",
         volumeLabel: "Гучність:",
         subtitlesLabel: "Автосубтитри",
@@ -758,6 +778,7 @@
         bgmDropLoaded: (name) => `Background track: ${name}`,
         bgmDropHint: "MP3, WAV, M4A, OGG, FLAC — applied to all sliced clips",
         bgmUploading: "Uploading track...",
+        bgmBrowse: "Choose file",
         bgmClear: "Remove",
         volumeLabel: "Volume:",
         subtitlesLabel: "Auto subtitles",
@@ -800,6 +821,7 @@
     const bgmDropTitle = document.getElementById("bgmDropTitle");
     const bgmDropHint = document.getElementById("bgmDropHint");
     const bgmControls = document.getElementById("bgmControls");
+    const browseBgmBtn = document.getElementById("browseBgmBtn");
     const volumeLabel = document.getElementById("volumeLabel");
     const bgmVolumeSlider = document.getElementById("bgmVolumeSlider");
     const bgmVolumeValue = document.getElementById("bgmVolumeValue");
@@ -886,6 +908,7 @@
       }
       clearBgmBtn.classList.toggle("hidden", !isCustom);
       clearBgmBtn.textContent = dict.bgmClear;
+      browseBgmBtn.textContent = dict.bgmBrowse;
     }
 
     function applyStaticTranslations() {
@@ -936,6 +959,7 @@
       } else {
         bgmText.textContent = dict.bgmChecking;
         bgmDropTitle.textContent = dict.bgmDropTitle;
+        browseBgmBtn.textContent = dict.bgmBrowse;
         clearBgmBtn.textContent = dict.bgmClear;
         sliceBtnText.textContent = dict.btnSlice;
         statusMessage.textContent = dict.idleStatus;
@@ -1209,7 +1233,20 @@
       }
     }
 
-    // Не открываем диалог выбора файла при клике по ползунку громкости или кнопке удаления
+    // Предотвращаем открытие перетащенного файла браузером вместо загрузки в приложение
+    window.addEventListener("dragover", (event) => {
+      event.preventDefault();
+    });
+    window.addEventListener("drop", (event) => {
+      event.preventDefault();
+      if (lastStatus && lastStatus.is_running) return;
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (files && files.length > 0 && !bgmDropzone.contains(event.target)) {
+        uploadBgmFile(files[0]);
+      }
+    });
+
+    // Не открываем диалог выбора файла повторно при клике по элементам управления внутри зоны
     bgmControls.addEventListener("click", (event) => {
       event.stopPropagation();
     });
