@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,7 +28,13 @@ class ShortsHTTPServer(ThreadingHTTPServer):
     def __init__(self, config: AppConfig, processor: ShortsProcessor) -> None:
         self.config = config
         self.processor = processor
+        self.last_client_activity: float = time.monotonic()
+        self.had_client_connection: bool = False
         super().__init__((config.host, config.port), ShortsRequestHandler)
+
+    def mark_client_active(self) -> None:
+        self.had_client_connection = True
+        self.last_client_activity = time.monotonic()
 
 
 class ShortsRequestHandler(BaseHTTPRequestHandler):
@@ -48,10 +55,18 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
         return normalize_lang(self.headers.get("Accept-Language"))
 
     def do_GET(self) -> None:  # noqa: N802
+        self.app_server.mark_client_active()
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
         lang = self._resolve_lang(query)
+
+        if path == "/api/heartbeat":
+            self.send_response(HTTPStatus.NO_CONTENT)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
 
         if path in {"/", "/index.html"}:
             self._serve_index(lang)
@@ -72,6 +87,7 @@ class ShortsRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": translate("err_route_not_found", lang=lang)})
 
     def do_POST(self) -> None:  # noqa: N802
+        self.app_server.mark_client_active()
         parsed = urlparse(self.path)
         query = parse_qs(parsed.query)
         lang = self._resolve_lang(query)

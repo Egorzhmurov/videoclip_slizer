@@ -166,10 +166,46 @@ def _show_error_dialog(title: str, message: str) -> None:
             pass
 
 
+def _find_running_local_url(config: AppConfig) -> str | None:
+    """Проверяет, не запущен ли уже экземпляр приложения на базовом порту."""
+    import urllib.request
+
+    url = f"http://{config.host}:{config.port}"
+    try:
+        with urllib.request.urlopen(f"{url}/api/status", timeout=0.6) as resp:
+            if resp.status == 200:
+                return url
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
 def main() -> None:
     """Запускает локальный сервер и (в режиме приложения) открывает нативное десктоп-окно."""
     _suppress_windows_console_popups()
     base_config = AppConfig()
+
+    open_browser_env = os.environ.get("SHORTS_OPEN_BROWSER")
+    should_open_ui = (
+        open_browser_env.lower() in {"1", "true", "yes"}
+        if open_browser_env is not None
+        else IS_FROZEN
+    )
+
+    # Если приложение уже работает на порту 8000, просто открываем окно к нему без плодения фоновых копий
+    if should_open_ui and IS_FROZEN:
+        existing_url = _find_running_local_url(base_config)
+        if existing_url:
+            if _launch_desktop_app_window(existing_url, base_config) is None:
+                try:
+                    if os.name == "nt":
+                        os.startfile(existing_url)  # type: ignore[attr-defined]
+                    else:
+                        webbrowser.open(existing_url)
+                except Exception:  # noqa: BLE001
+                    webbrowser.open(existing_url)
+            return
+
     try:
         server, config = _bind_with_fallback_port(base_config)
     except Exception as exc:  # noqa: BLE001
@@ -199,13 +235,6 @@ def main() -> None:
     _safe_print(f"Background BGM:  {bgm_state}")
     _safe_print("=" * 64)
 
-    open_browser_env = os.environ.get("SHORTS_OPEN_BROWSER")
-    should_open_ui = (
-        open_browser_env.lower() in {"1", "true", "yes"}
-        if open_browser_env is not None
-        else IS_FROZEN
-    )
-
     if should_open_ui:
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
@@ -216,11 +245,20 @@ def main() -> None:
         if app_proc is not None:
             try:
                 app_proc.wait()
-                # Если браузер мгновенно передал окно фоновому процессу (Startup Boost),
-                # оставляем сервер работать, чтобы окно не потеряло связь.
-                if time.monotonic() - launch_t0 < 2.0:
+                # Если Edge/Chrome передал окно фоновому процессу (Startup Boost), ждём пока окно
+                # шлёт heartbeat; через 12 секунд после закрытия окна автоматически завершаем сервер.
+                if time.monotonic() - launch_t0 < 2.5:
+                    grace_deadline = time.monotonic() + 20.0
                     while server_thread.is_alive():
-                        time.sleep(0.5)
+                        time.sleep(1.0)
+                        now = time.monotonic()
+                        is_busy = server.processor.get_status().get("is_running", False)
+                        if is_busy:
+                            continue
+                        if server.had_client_connection and (now - server.last_client_activity) > 12.0:
+                            break
+                        if not server.had_client_connection and now > grace_deadline:
+                            break
             except KeyboardInterrupt:
                 pass
             finally:

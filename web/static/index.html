@@ -1326,6 +1326,11 @@
 
     applyStaticTranslations();
     fetchStatus();
+
+    // Поддерживаем heartbeat, чтобы десктоп-сервер автоматически завершался после закрытия окна приложения
+    window.setInterval(() => {
+      fetch("/api/heartbeat", { cache: "no-store" }).catch(() => {});
+    }, 3000);
   </script>
 </body>
 </html>

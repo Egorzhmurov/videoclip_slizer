@@ -2,7 +2,7 @@
 ; Builds dist\YouTubeShorts-Setup.exe (Next -> Next -> Install -> Desktop Shortcut)
 
 #define MyAppName "YouTube Shorts"
-#define MyAppVersion "1.0.4"
+#define MyAppVersion "1.0.5"
 #define MyAppPublisher "videoclip_slizer"
 #define MyAppExeName "YouTubeShorts.exe"
 
@@ -15,6 +15,8 @@ DefaultDirName={localappdata}\Programs\YouTubeShorts
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
+CloseApplications=force
+RestartApplications=no
 OutputDir=dist
 OutputBaseFilename=YouTubeShorts-Setup
 SetupIconFile=assets\app.ico
@@ -40,3 +42,13 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/F /IM YouTubeShorts.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(400);
+  Result := '';
+end;
